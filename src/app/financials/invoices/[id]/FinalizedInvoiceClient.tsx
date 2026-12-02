@@ -570,7 +570,7 @@ function SendInvoiceModal({
         // instead of a cached copy of the page.
         onClose()
         router.refresh()
-        router.push('/financials/invoices')
+        router.push('/financials?tab=invoices')
         return
       }
 
