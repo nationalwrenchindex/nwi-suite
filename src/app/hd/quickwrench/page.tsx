@@ -258,6 +258,78 @@ type SectionKey = typeof SECTION_DEFS[number]['key']
 // with TRUCK_DISCLAIMER in @/lib/hd/truck-diagnostic).
 const TRUCK_DISCLAIMER = 'Truck engine diagnostics reference SAE J1939 standard and OEM documentation. Always verify fault codes using OEM diagnostic software — Cummins Insite, Detroit Diesel DiagnosticLink, or Mercedes-Benz Xentry. Fault code definitions and repair procedures vary by engine software version.'
 
+// ── Resume the last saved result ──────────────────────────────────────────────
+// The three submit handlers save the last result under QW_LAST_RESULT_KEY. The
+// HD quote form reads the same key for "Pull from QuickWrench" (QuoteForm.tsx),
+// so this page never removes or rewrites it: dismissing the resume card records
+// the dismissed result's timestamp under its own key instead. A new diagnosis
+// writes a new timestamp, so its card shows again.
+const QW_LAST_RESULT_KEY = 'hd_last_quickwrench_result'
+const QW_RESUME_DISMISSED_KEY = 'hd_last_quickwrench_result_dismissed'
+// The quote form offers a saved result for 24 hours; the card uses the same window
+// so the two never disagree about whether a result is still there.
+const QW_RESUME_MAX_AGE_MS = 24 * 60 * 60 * 1000
+
+type SavedQwResult = {
+  analysis:     string
+  timestamp:    string
+  savedAt:      number
+  manufacturer: string
+  model:        string
+  symptom:      string
+  /** The tab that rendered it, told apart by what each write site stores as manufacturer. */
+  tab:          'reefer' | 'truck' | 'electrical'
+}
+
+function savedResultTab(manufacturer: string): SavedQwResult['tab'] | null {
+  if (manufacturer === 'Thermo King' || manufacturer === 'Carrier Transicold') return 'reefer'
+  if (manufacturer === 'Electrical Systems') return 'electrical'
+  if (Object.prototype.hasOwnProperty.call(ENGINE_MODELS, manufacturer)) return 'truck'
+  return null
+}
+
+/** The saved result if it is under 24 hours old, renderable, and not dismissed; else null. */
+function readSavedQwResult(): SavedQwResult | null {
+  try {
+    const raw = localStorage.getItem(QW_LAST_RESULT_KEY)
+    if (!raw) return null
+    const s = JSON.parse(raw) as Record<string, unknown>
+    if (typeof s.analysis !== 'string' || !s.analysis.trim()) return null
+    if (typeof s.timestamp !== 'string') return null
+    const savedAt = new Date(s.timestamp).getTime()
+    if (!Number.isFinite(savedAt) || Date.now() - savedAt >= QW_RESUME_MAX_AGE_MS) return null
+    if (localStorage.getItem(QW_RESUME_DISMISSED_KEY) === s.timestamp) return null
+    const manufacturer = typeof s.manufacturer === 'string' ? s.manufacturer : ''
+    const tab = savedResultTab(manufacturer)
+    if (!tab) return null
+    return {
+      analysis:  s.analysis,
+      timestamp: s.timestamp,
+      savedAt,
+      manufacturer,
+      model:     typeof s.model   === 'string' ? s.model   : '',
+      symptom:   typeof s.symptom === 'string' ? s.symptom : '',
+      tab,
+    }
+  } catch {
+    return null
+  }
+}
+
+/** Reefer and truck saves store model as "<manufacturer> <model>"; show the model alone. */
+function savedModelLabel(s: SavedQwResult): string {
+  const m = s.model.trim()
+  return m.startsWith(s.manufacturer) ? m.slice(s.manufacturer.length).trim() : m
+}
+
+function savedAgo(savedAt: number): string {
+  const mins = Math.max(0, Math.floor((Date.now() - savedAt) / 60000))
+  if (mins < 1)  return 'just now'
+  if (mins < 60) return `${mins} min ago`
+  const hrs = Math.floor(mins / 60)
+  return `${hrs} hr${hrs === 1 ? '' : 's'} ago`
+}
+
 function parseAnalysis(text: string): Array<{ key: SectionKey; content: string }> {
   const keys = SECTION_DEFS.map(s => s.key)
   const escapedKeys = keys.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
@@ -1442,6 +1514,72 @@ export default function HDQuickWrenchPage() {
   const [elecAnalysis,  setElecAnalysis]  = useState<string | null>(null)
   const [elecError,     setElecError]     = useState<string | null>(null)
 
+  // ── Resume card: the last saved result, offered, never restored on its own ──
+  // A tech starting a new job must not be shown the previous truck's results
+  // without asking, so the saved result only renders after an explicit tap.
+  const [savedQw, setSavedQw] = useState<SavedQwResult | null>(null)
+  useEffect(() => {
+    const saved = readSavedQwResult()
+    // On /reefer only the Reefer tab exists, so only a reefer result can be shown.
+    if (saved && reeferSurface && saved.tab !== 'reefer') return
+    setSavedQw(saved)
+  }, [reeferSurface])
+
+  function dismissSavedQw() {
+    // Hide this result's card only. The result itself stays saved: the HD quote
+    // form reads the same key for "Pull from QuickWrench".
+    if (savedQw) {
+      try { localStorage.setItem(QW_RESUME_DISMISSED_KEY, savedQw.timestamp) } catch {}
+    }
+    setSavedQw(null)
+  }
+
+  function restoreSavedQw() {
+    const saved = savedQw
+    if (!saved) return
+    setSavedQw(null)
+    // The same clean slate a tab change gives, then the result in that tab's view.
+    setTrailerQuery('')
+    setPartsResult(null)
+    setPartsError(null)
+    setRepairItems([])
+    setSelectedRepairIds([])
+    setActiveTab(saved.tab)
+    if (saved.tab === 'reefer') {
+      // Part vendor links follow the manufacturer, so it comes back with the result.
+      // Code provenance, alarm pattern and sources were never saved: the card shows
+      // the plain AI-assisted badge rather than claiming a verification it cannot prove.
+      // Switching manufacturer clears the model exactly as the manufacturer buttons do,
+      // so the form never pairs a Carrier result with a Thermo King model.
+      if (saved.manufacturer !== manufacturer) {
+        setManufacturer(saved.manufacturer as Manufacturer)
+        setModel('')
+        setIdentifiedModel(null)
+        setIdentifiedRefrigerant(null)
+      }
+      setError(null)
+      setTkSources([])
+      setCodeStatus('ai')
+      setAlarmPattern(null)
+      setDisclaimer(null)
+      setAnalysis(saved.analysis)
+      loadRepairItems(guessRepairCategory(saved.analysis))
+    } else if (saved.tab === 'truck') {
+      // Same rule as the brand buttons: a new brand clears the engine model.
+      if (saved.manufacturer !== truckBrand) {
+        setTruckBrand(saved.manufacturer as EngineBrand)
+        setEngineModel('')
+      }
+      setTruckError(null)
+      setTruckDisclaimer(TRUCK_DISCLAIMER)
+      setTruckAnalysis(saved.analysis)
+      loadRepairItems(guessRepairCategory(saved.analysis))
+    } else {
+      setElecError(null)
+      setElecAnalysis(saved.analysis)
+    }
+  }
+
   // ── Calculator derived values ──
   const ambientNum       = parseFloat(calcAmbient)
   const setpointNum      = parseFloat(calcSetpoint)
@@ -2208,6 +2346,45 @@ export default function HDQuickWrenchPage() {
             Alarm codes, specs, and repair procedures from a 17-year field veteran.
           </p>
         </div>
+
+        {/* ── Resume card: the last saved result, restored only on a tap ── */}
+        {savedQw && analysis === null && truckAnalysis === null && elecAnalysis === null
+          && !loading && !truckLoading && !elecLoading && (
+          <div
+            className="rounded-xl flex items-stretch overflow-hidden"
+            style={{ background: 'var(--hd-card)', border: `1px solid ${HD_ORANGE}` }}
+          >
+            <button
+              type="button"
+              onClick={restoreSavedQw}
+              className="flex-1 min-w-0 px-4 py-3 text-left"
+              style={{ minHeight: 48 }}
+            >
+              <p className="text-xs uppercase tracking-widest mb-0.5" style={{ color: HD_ORANGE }}>
+                Resume last diagnostic · {savedAgo(savedQw.savedAt)}
+              </p>
+              <p className="font-semibold text-white text-sm truncate">
+                {savedQw.manufacturer}{savedModelLabel(savedQw) ? ` · ${savedModelLabel(savedQw)}` : ''}
+              </p>
+              {savedQw.symptom && (
+                <p className="text-xs truncate" style={{ color: 'var(--hd-text-muted)' }}>
+                  {savedQw.symptom}
+                </p>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={dismissSavedQw}
+              aria-label="Dismiss last diagnostic"
+              className="px-4 flex items-center justify-center"
+              style={{ color: 'var(--hd-text-faint)', minWidth: 48 }}
+            >
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+        )}
 
         {/* ── Customer + unit, shared by every tab's hand-off (lib/hd/qw-handoff) ── */}
         <QuickWrenchCustomer
