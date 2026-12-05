@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation'
 import { createServiceClient } from '@/lib/supabase/service'
 import BookingClient from '@/components/booking/BookingClient'
 import { getServicesByBusinessType } from '@/lib/scheduler'
+import { offeredMechanicServices } from '@/lib/booking-services'
 import { BRANDING_SELECT, resolveBranding, type BrandingSource } from '@/lib/branding'
 import { publicPageMetadata } from '@/lib/public-metadata'
 
@@ -73,7 +74,8 @@ export default async function BookingPage({ params, searchParams }: PageProps) {
       services = [...getServicesByBusinessType('detailer')]
     }
   } else {
-    services = [...getServicesByBusinessType('mechanic')]
+    // The shop's own choice (migration 195). No setting means every service, as before.
+    services = await offeredMechanicServices(supabase, profile.id)
   }
 
   // Detailer flow has 5 steps (adds vehicle category); mechanic has 4

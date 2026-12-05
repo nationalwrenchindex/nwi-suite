@@ -1,7 +1,7 @@
 import { NextResponse, after, type NextRequest } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { dispatchNotification, notifyMechanic } from '@/lib/notifications'
-import { getServicesByBusinessType } from '@/lib/scheduler'
+import { firstRefusedService, publicBookingServices } from '@/lib/booking-services'
 import { INSPECTION_POINTS, getMappedService } from '@/lib/mpi-catalog'
 import { sendSmsResult } from '@/lib/twilio'
 
@@ -199,7 +199,10 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
       business_logo_url:        (profile as Record<string, unknown>).business_logo_url ?? null,
       hd_company_logo_url:      (profile as Record<string, unknown>).hd_company_logo_url ?? null,
     },
-    services:         [...getServicesByBusinessType((profile as Record<string, unknown>).business_type as string ?? 'mechanic')],
+    // The same list the booking page shows, including the shop's own on/off choices.
+    services:         await publicBookingServices(
+      supabase, profile.id as string, (profile as Record<string, unknown>).business_type as string | null,
+    ),
     offerMpi:         !!(profile as Record<string, unknown>).offer_mpi_on_booking,
   })
 }
@@ -213,7 +216,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   // Look up tech (include MPI fields for inspection handling)
   const { data: profile } = await supabase
     .from('profiles')
-    .select('id, email, phone, offer_mpi_on_booking, sms_booking_notifications_enabled')
+    .select('id, email, phone, offer_mpi_on_booking, sms_booking_notifications_enabled, business_type')
     .eq('slug', slug)
     .single()
 
@@ -244,6 +247,19 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
 
   if (!primaryService)
     return NextResponse.json({ error: 'service_type is required' }, { status: 400 })
+
+  // Only what this shop's booking page offers. Hiding a service on the page must not
+  // be walkable-around with a hand-built request. The list is the one the page itself
+  // renders from (publicBookingServices), so anything the page lets a customer pick
+  // passes here unchanged.
+  {
+    const offered = await publicBookingServices(
+      supabase, profile.id as string, (profile as Record<string, unknown>).business_type as string | null,
+    )
+    const refused = firstRefusedService(servicesRaw.length > 0 ? servicesRaw : [primaryService], offered)
+    if (refused !== null)
+      return NextResponse.json({ error: `${refused} is not offered on this booking page.` }, { status: 400 })
+  }
   if (!job_date || typeof job_date !== 'string')
     return NextResponse.json({ error: 'job_date is required' }, { status: 400 })
   if (!job_time || typeof job_time !== 'string')

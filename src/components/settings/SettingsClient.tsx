@@ -7,6 +7,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import ShareBookingModal from '@/components/ShareBookingModal'
 import DetailerPricingEditor, { type PricingRow } from '@/components/detailer/DetailerPricingEditor'
+import MechanicServicesEditor from '@/components/settings/MechanicServicesEditor'
 import type { AdjustmentPreset } from '@/types/financials'
 import ExportButton from '@/components/settings/ExportButton'
 import {
@@ -179,6 +180,7 @@ export default function SettingsClient({
   initialDocumentTerms,
 
   initialPricingRows       = [],
+  initialHiddenBookingServices = null,
   initialBillConsumables   = false,
   initialWorkOrdersEnabled = false,
   initialAdjustmentPresets = [] as AdjustmentPreset[],
@@ -209,6 +211,8 @@ export default function SettingsClient({
   initialDocumentTerms?:       { warranty_terms: string; customer_supplied_parts_clause: string; pay_link_url: string }
 
   initialPricingRows?:         PricingRow[]
+  /** Migration 195: mechanic services turned off. Null when it is not applied yet. */
+  initialHiddenBookingServices?: string[] | null
   initialBillConsumables?:     boolean
   initialWorkOrdersEnabled?:   boolean
   initialAdjustmentPresets?:   AdjustmentPreset[]
@@ -983,6 +987,17 @@ export default function SettingsClient({
           </button>
         </div>
       </section>
+
+      {/* ── Mechanic: Booking Page Services ── */}
+      {businessType === 'mechanic' && (
+        <section>
+          <p className="text-white/40 text-xs uppercase tracking-widest mb-1">Booking Page Services</p>
+          <p className="text-white/30 text-xs mb-4">
+            Toggle services on or off. Customers will only see services you have turned on. Your own scheduler still lists every service.
+          </p>
+          <MechanicServicesEditor initialHidden={initialHiddenBookingServices} />
+        </section>
+      )}
 
       {/* ── Detailer: Service Pricing ── */}
       {businessType === 'detailer' && (

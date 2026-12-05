@@ -93,6 +93,18 @@ export default async function SettingsPage() {
     service_call_tax:  callRow.service_call_tax === 'none' ? 'none' as const : 'labor' as const,
   } : null
 
+  // Mechanic booking-page services (migration 195), on their own like the service call
+  // above. Null tells the section 195 is not applied; no rows means every service on.
+  const bookingSvcRes = await supabase
+    .from('mechanic_booking_services')
+    .select('service_name, is_offered')
+    .eq('user_id', user.id)
+  const initialHiddenBookingServices = bookingSvcRes.error
+    ? null
+    : (bookingSvcRes.data ?? [])
+        .filter((r: { is_offered: boolean }) => r.is_offered === false)
+        .map((r: { service_name: string }) => r.service_name)
+
   // Redirect to onboarding ONLY when setup is genuinely incomplete.
   // Never redirect on a DB query error (profile === null) — that is a different failure mode.
   if (profile != null && (!profile.business_name?.trim() || !profile.slug?.trim() || !profile.business_type)) {
@@ -233,6 +245,7 @@ export default async function SettingsPage() {
             pay_link_url:                   p.pay_link_url ?? '',
           } : undefined}
           initialPricingRows={(pricingRows ?? []) as PricingRow[]}
+          initialHiddenBookingServices={initialHiddenBookingServices}
           initialBillConsumables={p.bill_consumables_separately ?? false}
           initialWorkOrdersEnabled={p.work_orders_enabled ?? false}
           initialPhone={p.phone ?? null}
