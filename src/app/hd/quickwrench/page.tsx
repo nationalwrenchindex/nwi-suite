@@ -14,6 +14,8 @@ import PartText from '@/components/parts/PartText'
 import type { PartVendor } from '@/lib/parts/parse-part-numbers'
 import { money } from '@/lib/format'
 import { textTone, tint, ON_FILL } from '@/lib/hd/text-tone'
+import SaveDiagnosticToDocument, { type SnapshotMeta } from '@/components/hd/SaveDiagnosticToDocument'
+import type { SnapshotTool } from '@/lib/hd/diagnostic-snapshots'
 
 // Best-effort parse of the Parts Manager result text into structured parts for
 // delivery. Each meaningful line → { name, oem } with any part-number token pulled out.
@@ -1514,6 +1516,16 @@ export default function HDQuickWrenchPage() {
   const [elecAnalysis,  setElecAnalysis]  = useState<string | null>(null)
   const [elecError,     setElecError]     = useState<string | null>(null)
 
+  // ── What each tab's current result was run on, for "Save to job" (migration 196) ──
+  // Captured when the result arrives, so editing the form afterwards cannot relabel a
+  // saved snapshot. Null while a result is loading or after it is cleared, which hides
+  // the Save control. Separate from the localStorage hand-off, which is unchanged.
+  const [qwSnapMeta, setQwSnapMeta] = useState<Record<SnapshotTool, SnapshotMeta | null>>({
+    reefer: null, truck: null, electrical: null,
+  })
+  const setSnapMeta = (tool: SnapshotTool, meta: SnapshotMeta | null) =>
+    setQwSnapMeta(m => ({ ...m, [tool]: meta }))
+
   // ── Resume card: the last saved result, offered, never restored on its own ──
   // A tech starting a new job must not be shown the previous truck's results
   // without asking, so the saved result only renders after an explicit tap.
@@ -1538,6 +1550,14 @@ export default function HDQuickWrenchPage() {
     const saved = savedQw
     if (!saved) return
     setSavedQw(null)
+    // A restored result can be saved to a job too, labelled with what it was run on
+    // and when - not with the form, which the restore clears.
+    setSnapMeta(saved.tab, {
+      manufacturer: saved.manufacturer || null,
+      model:        saved.model || null,
+      symptom:      saved.symptom || null,
+      captured_at:  saved.timestamp,
+    })
     // The same clean slate a tab change gives, then the result in that tab's view.
     setTrailerQuery('')
     setPartsResult(null)
@@ -1763,6 +1783,7 @@ export default function HDQuickWrenchPage() {
     loadingStartRef.current = Date.now()
     setLoading(true)
     setAnalysis(null)
+    setSnapMeta('reefer', null)
     setTkSources([])
     setCodeStatus('ai')
     setAlarmPattern(null)
@@ -1817,6 +1838,10 @@ export default function HDQuickWrenchPage() {
           }))
         } catch {}
       }
+      if (reeferAnalysis) setSnapMeta('reefer', {
+        manufacturer, model: `${manufacturer} ${model}`, symptom: symptom || alarmCode,
+        captured_at: new Date().toISOString(),
+      })
       setTkSources(Array.isArray(json.tk_sources) ? json.tk_sources as TKSource[] : [])
       setCodeStatus(
         json.code_status === 'verified' || json.code_status === 'unverified'
@@ -1904,6 +1929,7 @@ export default function HDQuickWrenchPage() {
     truckLoadingRef.current = Date.now()
     setTruckLoading(true)
     setTruckAnalysis(null)
+    setSnapMeta('truck', null)
     setTruckDisclaimer(null)
     setTruckError(null)
     setPartsResult(null)   // never show stale parts under a new result
@@ -1958,6 +1984,12 @@ export default function HDQuickWrenchPage() {
           }))
         } catch {}
       }
+      // Only once the stream has finished: a half-streamed result is never offered.
+      if (acc.trim()) setSnapMeta('truck', {
+        manufacturer: truckBrand, model: `${truckBrand} ${engineModel}`,
+        symptom: truckSymptom || [spn && `SPN ${spn}`, fmi && `FMI ${fmi}`].filter(Boolean).join(' '),
+        captured_at: new Date().toISOString(),
+      })
     } catch (err) {
       setTruckError(err instanceof Error ? err.message : 'Something went wrong. Please try again.')
     } finally {
@@ -1972,6 +2004,7 @@ export default function HDQuickWrenchPage() {
     elecLoadingRef.current = Date.now()
     setElecLoading(true)
     setElecAnalysis(null)
+    setSnapMeta('electrical', null)
     setElecError(null)
 
     try {
@@ -1999,6 +2032,10 @@ export default function HDQuickWrenchPage() {
           }))
         } catch {}
       }
+      if (elecAnalysisResult) setSnapMeta('electrical', {
+        manufacturer: 'Electrical Systems', model: elecTopic, symptom: elecQuestion,
+        captured_at: new Date().toISOString(),
+      })
     } catch (err) {
       setElecError(err instanceof Error ? err.message : 'Something went wrong. Please try again.')
     } finally {
@@ -3467,6 +3504,10 @@ export default function HDQuickWrenchPage() {
               />
             )}
 
+            {analysis !== null && !loading && qwSnapMeta.reefer && (
+              <SaveDiagnosticToDocument tool="reefer" analysis={analysis} meta={qwSnapMeta.reefer} />
+            )}
+
             {analysis !== null && <VisualReference buttons={reeferVisualButtons} />}
 
             {analysis !== null && (
@@ -3787,6 +3828,10 @@ export default function HDQuickWrenchPage() {
               />
             )}
 
+            {truckAnalysis !== null && !truckLoading && qwSnapMeta.truck && (
+              <SaveDiagnosticToDocument tool="truck" analysis={truckAnalysis} meta={qwSnapMeta.truck} />
+            )}
+
             {truckAnalysis !== null && <VisualReference buttons={truckVisualButtons} />}
 
             {truckAnalysis !== null && (
@@ -3993,6 +4038,10 @@ export default function HDQuickWrenchPage() {
                 tkSources={[]}
                 laborRate={laborRate}
               />
+            )}
+
+            {elecAnalysis !== null && !elecLoading && qwSnapMeta.electrical && (
+              <SaveDiagnosticToDocument tool="electrical" analysis={elecAnalysis} meta={qwSnapMeta.electrical} />
             )}
           </>
         )}

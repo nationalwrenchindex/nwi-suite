@@ -4,6 +4,8 @@ import { checkHDStarterAccess, reeferStandaloneCan } from '@/lib/hd-access'
 import { fetchWorkOrderInspections } from '@/lib/hd/inspections'
 import { BRANDING_SELECT, resolveBranding, type BrandingSource } from '@/lib/branding'
 import WorkOrderDetail from './WorkOrderDetail'
+import { loadSnapshots } from '@/lib/hd/diagnostic-snapshots'
+import { jobLabel } from '@/lib/hd/work-order-jobs'
 import { hdLaborRateFrom } from '@/lib/hd/labor-rate'
 import { findUnitBySerialAndModel } from '@/lib/hd/unit-match-server'
 
@@ -84,6 +86,18 @@ export default async function WorkOrderDetailPage({
 
   const branding = resolveBranding(brandingRow as BrandingSource | null)
 
+  // Saved QuickWrench results (migration 196), with this work order's job names for
+  // their headings. Shop only; both reads come back empty until 196 / 177 are applied.
+  const snapshots = await loadSnapshots(supabase, { workOrderId: id })
+  const jobLabels: Record<number, string> = {}
+  if (snapshots.some(s => s.job_number != null)) {
+    const { data: jobs } = await supabase
+      .from('hd_work_order_jobs')
+      .select('job_number, description')
+      .eq('work_order_id', id)
+    for (const j of jobs ?? []) jobLabels[Number(j.job_number)] = jobLabel({ job_number: Number(j.job_number), description: j.description as string | null })
+  }
+
   // The shop's HD labor rate, for the labor lines added on this work order. Its own read
   // so a branding column that does not exist yet cannot take the rate down with it.
   const { data: rateRow } = await supabase.from('profiles').select('hd_labor_rate').eq('id', user.id).maybeSingle()
@@ -108,6 +122,8 @@ export default async function WorkOrderDetailPage({
         branding={branding}
         shopLaborRate={hdLaborRateFrom(rateRow as Record<string, unknown> | null)}
         unitLinkReason={unitLinkReason}
+        diagnosticSnapshots={snapshots}
+        diagnosticJobLabels={jobLabels}
       />
     </main>
   )
