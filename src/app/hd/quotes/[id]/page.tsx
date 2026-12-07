@@ -4,6 +4,8 @@ import { formatOdometer, formatUnitHours } from '@/lib/hd/unit-hours'
 import { createClient } from '@/lib/supabase/server'
 import { checkHDAccess, reeferStandaloneCan } from '@/lib/hd-access'
 import QuoteDetailActions from './QuoteDetailActions'
+import DiagnosticReference from '@/components/hd/DiagnosticReference'
+import { loadSnapshots } from '@/lib/hd/diagnostic-snapshots'
 import { money } from '@/lib/format'
 import { feeRows } from '@/lib/invoice-document'
 import { extrasDisplayRows, extrasFromDocument } from '@/lib/billable-extras'
@@ -65,6 +67,9 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
 
   if (!q) notFound()
 
+  // Saved QuickWrench results (migration 196). Shop only; empty until 196 is applied.
+  const snapshots = await loadSnapshots(supabase, { quoteId: String(q.id) })
+
   const items: LineItem[] = Array.isArray(q.line_items) ? q.line_items : []
   const st = STATUS_STYLE[q.status] ?? STATUS_STYLE.draft
 
@@ -88,6 +93,9 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
           </div>
           <QuoteDetailActions quoteId={q.id} quoteNumber={q.quote_number} quoteData={q} />
         </div>
+
+        {/* Outside the document card on purpose: it is not part of the quote. */}
+        <DiagnosticReference snapshots={snapshots} variant="paper" />
 
         <div style={{ background: '#FFFFFF', borderRadius: 12, border: '1px solid #E5E7EB', padding: 32, marginBottom: 20 }}>
 

@@ -38,6 +38,7 @@ import { insertWithWorkOrderNumber } from '@/lib/work-order-number'
 import { isMissingServiceCallColumn, withoutServiceCall } from '@/lib/hd/hd-extras'
 import { serviceLocationFromQuote, workOrderNotesFromQuote } from '@/lib/hd/document-carry'
 import { findUnitBySerialAndModel } from '@/lib/hd/unit-match-server'
+import { carrySnapshotsToWorkOrder } from '@/lib/hd/diagnostic-snapshots'
 
 /** 32 hex characters, the same shape LD's quote token uses. */
 export function generateQuoteToken(): string {
@@ -650,6 +651,11 @@ export async function createWorkOrderFromQuote(
       lineCount = lines.length
     }
   }
+
+  // The quote's QuickWrench snapshots (migration 196) travel with it, like tech_name:
+  // copied once, here, when the work order is first created. Never fails the
+  // conversion. Both early returns above (the work order already existed) skip this.
+  await carrySnapshotsToWorkOrder(supabase, quoteId, String(wo.id))
 
   return {
     ok: true,

@@ -13,6 +13,8 @@ import { inspectionDateLabel, type InspectionSummary } from '@/lib/hd/inspection
 // this client component.
 import { BrandHeader } from '@/components/BrandHeader'
 import WorkOrderLineItems from '@/components/hd/WorkOrderLineItems'
+import DiagnosticReference from '@/components/hd/DiagnosticReference'
+import type { DiagnosticSnapshot } from '@/lib/hd/diagnostic-snapshots'
 import { newLaborLineRate } from '@/lib/hd/labor-rate'
 import WorkOrderDiscount from '@/components/hd/WorkOrderDiscount'
 import WorkOrderExtras from '@/components/hd/WorkOrderExtras'
@@ -95,6 +97,10 @@ interface Props {
   shopLaborRate?: number | null
   /** Why the unit did not link, when known (page.tsx asks lib/hd/unit-match). Shop-only. */
   unitLinkReason?: 'model_mismatch' | 'ambiguous' | null
+  /** Saved QuickWrench results (migration 196). Shop-only; read-only reference. */
+  diagnosticSnapshots?: DiagnosticSnapshot[]
+  /** job_number -> heading, for the snapshots' groups. */
+  diagnosticJobLabels?: Record<number, string>
 }
 
 /** Brock's words (Nov 24, 2026) for a serial that matched a unit whose model disagrees. */
@@ -135,7 +141,7 @@ function statusLabel(s: string) {
 }
 
 
-export default function WorkOrderDetail({ workOrder: wo, photos: initialPhotos, inspections, workOrderId, branding, shopLaborRate = null, unitLinkReason = null }: Props) {
+export default function WorkOrderDetail({ workOrder: wo, photos: initialPhotos, inspections, workOrderId, branding, shopLaborRate = null, unitLinkReason = null, diagnosticSnapshots = [], diagnosticJobLabels = {} }: Props) {
   // On /reefer only the Reefer PM inspection is offered - no aerial, DOT or equipment.
   const reeferSurface = isReeferSurfacePath(usePathname())
   const [photos, setPhotos] = useState<Photo[]>(initialPhotos)
@@ -679,6 +685,10 @@ export default function WorkOrderDetail({ workOrder: wo, photos: initialPhotos, 
           </div>
         )}
       </div>
+
+      {/* Saved QuickWrench results, by job. Read-only: opening one changes nothing,
+          so it works the same on an open, completed or invoiced work order. */}
+      <DiagnosticReference snapshots={diagnosticSnapshots} variant="hd" jobLabels={diagnosticJobLabels} />
 
       {/* Parts & labor priced on the job. Locked once the job is invoiced: the
           invoice is the billed document from that point, so editing the source lines
