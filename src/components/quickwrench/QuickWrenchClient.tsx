@@ -1363,6 +1363,38 @@ function LaborDescInput({
 
 interface ExtraLaborLine { id: string; description: string; hours: number }
 
+/**
+ * A part's markup %, kept in step with its Customer Price. While the box has focus it
+ * shows what the tech is typing; every parsable keystroke sets the price. Once focus
+ * leaves, it shows the markup the price actually carries. Without the draft, a price
+ * rounded to the cent would rewrite "42.5" to "42.51" mid-keystroke.
+ */
+function PartMarkupInput({ value, disabled, onCommit }: {
+  value:    number | null
+  disabled: boolean
+  onCommit: (pct: number) => void
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const shown = disabled ? '' : draft ?? (value == null ? '' : String(value))
+  return (
+    <input
+      type="number" step={0.1} min={-100}
+      disabled={disabled}
+      placeholder={disabled ? '—' : '0'}
+      value={shown}
+      onFocus={() => setDraft(value == null ? '' : String(value))}
+      onBlur={() => setDraft(null)}
+      onChange={e => {
+        setDraft(e.target.value)
+        const n = Number(e.target.value)
+        if (e.target.value.trim() !== '' && Number.isFinite(n)) onCommit(n)
+      }}
+      className="text-right text-xs text-white rounded px-1.5 py-1 outline-none disabled:opacity-40 disabled:cursor-not-allowed"
+      style={{ width: 90, background: '#1a1a2e', border: '1px solid rgba(255,255,255,0.15)' }}
+    />
+  )
+}
+
 export function QuoteTab({
   vehicle,
   selectedJobs,
@@ -1477,6 +1509,31 @@ export function QuoteTab({
     partPriceOverrides[partId] !== undefined ? partPriceOverrides[partId] : cost * (1 + markupPct / 100)
   const getGrossProfit = (partId: string, cost: number): number => getCustomerPrice(partId, cost) - cost
   const customerUnitPrice = (p: PartWithSuppliers): number => getCustomerPrice(p.id, partCostOf(p))
+
+  // Per-part markup is entered as a percent but held as the same per-part customer
+  // price (partPriceOverrides) the Customer Price box writes, so nothing new is stored
+  // or sent. typedMarkup remembers the percent the tech typed, which keeps "42.5" from
+  // displaying as 42.51 after cent rounding. It is used only while that part's price
+  // is still exactly what the percent produced. Otherwise the markup comes from the price.
+  const [typedMarkup, setTypedMarkup] = useState<Record<string, number>>({})
+  const round2 = (n: number) => Math.round(n * 100) / 100
+  const priceFromMarkup = (cost: number, pct: number) => Math.max(0, round2(cost * (1 + pct / 100)))
+  /** The markup a part carries, or null when it has no cost (a percent of nothing). */
+  const partMarkupOf = (p: PartWithSuppliers): number | null => {
+    const cost = partCostOf(p)
+    if (!(cost > 0)) return null
+    const override = partPriceOverrides[p.id]
+    if (override === undefined) return markupPct   // no override: the document markup, as before
+    const typed = typedMarkup[p.id]
+    if (typed !== undefined && priceFromMarkup(cost, typed) === round2(override)) return typed
+    return round2((override / cost - 1) * 100)
+  }
+  const setPartMarkup = (p: PartWithSuppliers, pct: number) => {
+    const cost = partCostOf(p)
+    if (!(cost > 0)) return
+    setTypedMarkup(m => ({ ...m, [p.id]: pct }))
+    onPartPriceChange(p.id, priceFromMarkup(cost, pct))
+  }
 
   // Per-job breakdowns — hours, description + part prices honor Quote-tab edits.
   const jobBreakdowns = selectedJobs.map(j => {
@@ -1756,6 +1813,16 @@ export function QuoteTab({
                             className="text-right text-xs text-white rounded px-1.5 py-1 outline-none"
                             style={{ width: 90, background: '#1a1a2e', border: '1px solid rgba(255,255,255,0.15)' }}
                           />
+                        </div>
+                        <div className="flex items-center gap-2 mt-1">
+                          <label className="text-white/30 text-[10px] w-28 flex-shrink-0">Markup %</label>
+                          <span className="text-white/30 text-xs invisible">$</span>
+                          <PartMarkupInput
+                            value={partMarkupOf(p)}
+                            disabled={!(cost > 0)}
+                            onCommit={pct => setPartMarkup(p, pct)}
+                          />
+                          {!(cost > 0) && <span className="text-white/30 text-[10px]">Enter a cost first</span>}
                         </div>
                         <div className="flex items-center gap-2 mt-1">
                           <label className="text-white/40 text-[10px] w-28 flex-shrink-0">Customer Price</label>
