@@ -163,7 +163,9 @@ async function main() {
     const lines = await get(`hd_work_order_line_items?work_order_id=eq.${wo.id}&select=*`) as WorkOrderLineRow[]
     const up = workOrderExtrasUpdate(wo, lines, workOrderExtrasState(wo), shop, 'service_call_fee' in wo)
     if ('error' in up) { console.log(`   ${wo.work_order_number}: ${up.error}`); continue }
-    const t = up.update
+    // An unchanged save writes nothing (workOrderExtrasUnchanged): what the work order
+    // holds afterwards is the stored row with the update laid over it.
+    const t = { ...wo, ...up.update }
     if (Number(t.tax_amount) === Number(wo.tax_amount) && JSON.stringify(parseBreakdown(t.tax_breakdown)) === JSON.stringify(parseBreakdown(wo.tax_breakdown))) woSame++
     else console.log(`   MOVES ${wo.work_order_number}: ${usd(wo.tax_amount)} -> ${usd(t.tax_amount)}`)
   }
