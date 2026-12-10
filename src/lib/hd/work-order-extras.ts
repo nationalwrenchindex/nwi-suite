@@ -127,9 +127,42 @@ export function priceWorkOrderExtras(
 }
 
 /**
+ * THE NO-OP RULE (LD's `unchanged` in src/lib/document-money.ts, for this save). The
+ * drive time, mileage and service call fee are what the work order stores, and the
+ * parts have not moved the shop supplies fee: nothing was edited, and the stored
+ * figures ARE the answer.
+ *
+ * Without it every save re-wrote the extras columns, and an extra the work order never
+ * recorded picked up today's rate from Settings - a rate written onto a document the
+ * customer never saw it on, from a save that changed nothing. Entering hours on such a
+ * work order still prices them at today's rate (the rule at the top of this file); only
+ * a save that changes nothing is held to what is stored.
+ *
+ * Parts reach this save only through the supplies fee - the extras are never priced on
+ * the lines otherwise - so "parts unchanged" is "the supplies fee figured on the current
+ * parts equals the stored one".
+ */
+export function workOrderExtrasUnchanged(
+  wo: Record<string, unknown>,
+  input: WorkOrderExtrasInput,
+  price: WorkOrderExtrasPrice,
+  serviceCallAvailable: boolean,
+): boolean {
+  const stored = extrasFromDocument(wo)
+  const fee = num(input.serviceCallFee)
+  return input.travelHours === stored.travel.input &&
+    input.mileageMiles === stored.mileage.input &&
+    (!serviceCallAvailable || (fee != null && fee > 0 ? round2(fee) : 0) === serviceCallFee(wo)) &&
+    price.extras.shopSupplies.amount === round2(stored.shopSupplies.amount)
+}
+
+/**
  * The hd_work_orders update for an extras save, or an error. Writes only the extras
  * columns, the service call pair, and - when the work order carries a tax figure - the
  * tax, its split, the quoted total and the discount record that the change moves.
+ *
+ * An unchanged save (workOrderExtrasUnchanged) returns an EMPTY update: nothing is
+ * written, no rate is recorded, no number moves.
  */
 export function workOrderExtrasUpdate(
   wo: Record<string, unknown>,
@@ -138,7 +171,7 @@ export function workOrderExtrasUpdate(
   shop: ShopExtras,
   /** False before migration 178: a service call fee cannot be stored. */
   serviceCallAvailable = true,
-): { update: Record<string, unknown>; price: WorkOrderExtrasPrice } | { error: string } {
+): { update: Record<string, unknown>; price: WorkOrderExtrasPrice; unchanged: boolean } | { error: string } {
   if (!(input.travelHours >= 0) || !(input.mileageMiles >= 0)) return { error: 'Drive time and mileage cannot be negative.' }
   const sc = num(input.serviceCallFee)
   if (sc != null && sc < 0) return { error: 'The service call fee cannot be negative.' }
@@ -147,6 +180,7 @@ export function workOrderExtrasUpdate(
   }
 
   const price = priceWorkOrderExtras(wo, lineRows, input, shop)
+  if (workOrderExtrasUnchanged(wo, input, price, serviceCallAvailable)) return { update: {}, price, unchanged: true }
   const update: Record<string, unknown> = {
     ...extrasColumns(price.extras),
     ...(serviceCallAvailable ? serviceCallColumns(price.serviceCallFee, price.serviceCallTax) : {}),
@@ -173,7 +207,7 @@ export function workOrderExtrasUpdate(
       update.discount = { ...d, tax_before: pre.taxAmount, pre_tax_breakdown: pre.breakdown, subtotal_before: round2(d.subtotal_before + subtotalDelta) }
     }
   }
-  return { update, price }
+  return { update, price, unchanged: false }
 }
 
 /** What the work order stores now, for the panel's starting values. */
