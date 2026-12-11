@@ -10,6 +10,9 @@ import { money } from '@/lib/format'
 
 // ─── Formatters ───────────────────────────────────────────────────────────────
 
+/** The customer row as a plain record, for the migration-198 columns the type predates. */
+const cx = (c: unknown) => c as Record<string, unknown>
+
 function fmtDate(d: string) {
   const [y, m, day] = d.split('-').map(Number)
   return new Date(y, m - 1, day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
@@ -457,6 +460,10 @@ function CustomerProfile({
       corp_city: customer.corp_city ?? '', corp_state: customer.corp_state ?? '', corp_zip: customer.corp_zip ?? '',
       payment_terms: customer.payment_terms ?? '',
       notes: customer.notes ?? '',
+      // Tax exemption (migration 198), as strings like the rest of this form.
+      tax_exempt_parts: cx(customer).tax_exempt_parts === true ? 'true' : '',
+      tax_exempt_labor: cx(customer).tax_exempt_labor === true ? 'true' : '',
+      tax_exempt_certificate: String(cx(customer).tax_exempt_certificate ?? ''),
     })
     setEditHasCorp(!!customer.has_corp_address)
     setEditMode(true)
@@ -481,6 +488,13 @@ function CustomerProfile({
           corp_zip: editHasCorp ? (editForm.corp_zip || null) : null,
           payment_terms: editForm.payment_terms || null,
           notes: editForm.notes || null,
+          // Only once 198 is applied (the row then carries the columns); the server
+          // refuses an exemption with no certificate number.
+          ...(customer && 'tax_exempt_parts' in cx(customer) ? {
+            tax_exempt_parts: editForm.tax_exempt_parts === 'true',
+            tax_exempt_labor: editForm.tax_exempt_labor === 'true',
+            tax_exempt_certificate: editForm.tax_exempt_certificate || null,
+          } : {}),
         }),
       })
       const data = await res.json()
@@ -587,6 +601,22 @@ function CustomerProfile({
                   </div>
                 )}
                 <div><label className="nwi-label">Notes</label><textarea rows={2} value={editForm.notes} onChange={e => setEditForm(p => ({ ...p, notes: e.target.value }))} className="nwi-input resize-none" /></div>
+                {/* Tax exemption (migration 198): every new quote, work order and invoice for
+                    this customer starts exempt on what is ticked. Parts and labor separately. */}
+                {customer && 'tax_exempt_parts' in cx(customer) && (
+                  <div className="rounded-lg border border-white/10 p-3 space-y-2" data-testid="customer-tax-exemption">
+                    <p className="nwi-label">Sales tax exemption</p>
+                    <div className="flex gap-5 flex-wrap text-sm text-white/80">
+                      <label className="flex items-center gap-2"><input type="checkbox" checked={editForm.tax_exempt_parts === 'true'}
+                        onChange={e => setEditForm(p => ({ ...p, tax_exempt_parts: e.target.checked ? 'true' : '' }))} /> Exempt on parts</label>
+                      <label className="flex items-center gap-2"><input type="checkbox" checked={editForm.tax_exempt_labor === 'true'}
+                        onChange={e => setEditForm(p => ({ ...p, tax_exempt_labor: e.target.checked ? 'true' : '' }))} /> Exempt on labor</label>
+                    </div>
+                    <div><label className="nwi-label">Exemption certificate number</label>
+                      <input value={editForm.tax_exempt_certificate} placeholder="Required when exempt"
+                        onChange={e => setEditForm(p => ({ ...p, tax_exempt_certificate: e.target.value }))} className="nwi-input" /></div>
+                  </div>
+                )}
                 <div className="flex gap-2">
                   <button type="button" onClick={() => setEditMode(false)} className="flex-1 border border-dark-border rounded-lg py-2 text-white/50 hover:text-white text-sm transition-colors">Cancel</button>
                   <button type="submit" disabled={saving} className="flex-1 bg-orange hover:bg-orange-hover text-white font-condensed font-semibold rounded-lg py-2 text-sm transition-colors disabled:opacity-50">{saving ? 'Saving…' : 'SAVE'}</button>
