@@ -11,6 +11,7 @@ import {
   extrasTaxBuckets, partsBaseFromLines, extrasAgree,
 } from '@/lib/billable-extras'
 import { useRouter } from 'next/navigation'
+import type { WorkOrderHold } from '@/lib/invoice-work-order-hold'
 import type { Invoice, ShopSupplyItem, AdditionalPartItem, AdditionalLaborItem, ServiceLine, Adjustment, AdjustmentPreset } from '@/types/financials'
 import { money } from '@/lib/format'
 import { useServiceCallSettingsState } from '@/lib/use-service-call-settings'
@@ -497,8 +498,37 @@ function FinalizeConfirmModal({
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
-export default function InvoiceInProgressClient({ invoice, isDetailer = false }: { invoice: Invoice; isDetailer?: boolean }) {
+export default function InvoiceInProgressClient({
+  invoice, isDetailer = false, workOrderHold = null,
+}: {
+  invoice: Invoice
+  isDetailer?: boolean
+  /** The work order this invoice was built from, and whether it is out being corrected
+   *  (lib/invoice-work-order-hold). Null for a quote or from-scratch invoice. */
+  workOrderHold?: WorkOrderHold | null
+}) {
   const router = useRouter()
+  // ── EDIT ON THE WORK ORDER (Dec 11, 2026) ──
+  // The approved lines above are the work order's, read-only here because the work
+  // order is where they are priced. This sends the invoice back so they can be fixed
+  // there; Create Invoice on the work order then rebuilds THIS invoice, same number.
+  const held = !!workOrderHold?.held
+  const [showReturnModal, setShowReturnModal] = useState(false)
+  const [returning,       setReturning]       = useState(false)
+  async function handleReturnToWorkOrder() {
+    if (!workOrderHold) return
+    setReturning(true)
+    try {
+      const res  = await fetch(`/api/invoices/${invoice.id}/return-to-work-order`, { method: 'POST' })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error ?? 'Could not send this invoice back to its work order')
+      window.location.href = `/work-orders/${json.work_order_id ?? workOrderHold.workOrderId}`
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Could not send this invoice back to its work order', 'error')
+      setReturning(false)
+      setShowReturnModal(false)
+    }
+  }
 
   // Editable state
   const [jobNotes,        setJobNotes]        = useState(invoice.job_notes ?? '')
@@ -1116,6 +1146,38 @@ export default function InvoiceInProgressClient({ invoice, isDetailer = false }:
           ← Return to Invoices
         </button>
       </div>
+
+      {/* ── SECTION A0: the work order it was built from (lib/invoice-work-order-hold) ── */}
+      {workOrderHold && held && (
+        <div data-testid="invoice-held" className="px-4 py-3 rounded-xl border border-amber-400/40 bg-amber-400/10 space-y-2">
+          <p className="text-amber-200 text-sm font-semibold">
+            {workOrderHold.workOrderNumber ?? 'The work order'} is being edited.
+          </p>
+          <p className="text-white/60 text-sm">
+            This invoice is out of date until you press Create Invoice on the work order. It keeps
+            its number. Finalize and Save are off until then.
+          </p>
+          <a href={`/work-orders/${workOrderHold.workOrderId}`} className="inline-block text-orange text-sm font-semibold hover:underline">
+            Open {workOrderHold.workOrderNumber ?? 'the work order'} →
+          </a>
+        </div>
+      )}
+      {workOrderHold && !held && (
+        <div className="flex items-center justify-between gap-3 flex-wrap px-4 py-3 rounded-xl border border-white/10 bg-white/5">
+          <span className="text-white/60 text-sm">
+            Built from <span className="font-mono text-white/80">{workOrderHold.workOrderNumber ?? 'its work order'}</span>.
+            Lines, description or tax wrong? Change them there.
+          </span>
+          <button
+            data-testid="edit-work-order"
+            onClick={() => setShowReturnModal(true)}
+            disabled={saving || finalizing || returning}
+            className="px-4 py-2 rounded-lg border border-white/20 hover:border-white/40 text-white text-sm font-semibold transition-colors disabled:opacity-50"
+          >
+            Edit work order
+          </button>
+        </div>
+      )}
 
       {/* ── SECTION A: Source quote banner ── */}
       {sq && (
@@ -1997,7 +2059,7 @@ export default function InvoiceInProgressClient({ invoice, isDetailer = false }:
       <div className="hidden sm:flex items-center gap-3 flex-wrap">
         <button
           onClick={handleSave}
-          disabled={saving}
+          disabled={saving || held}
           className="flex items-center gap-2 px-6 py-3 bg-white/10 hover:bg-white/15 disabled:opacity-50 text-white font-condensed font-bold text-sm tracking-wide rounded-xl transition-colors border border-white/15"
         >
           {saving ? (
@@ -2021,7 +2083,7 @@ export default function InvoiceInProgressClient({ invoice, isDetailer = false }:
         </button>
         <button
           onClick={() => setShowFinalizeModal(true)}
-          disabled={saving || finalizing}
+          disabled={saving || finalizing || held}
           className="flex items-center gap-2 px-6 py-3 bg-[#FF6600] hover:bg-orange-600 disabled:opacity-50 text-white font-condensed font-bold text-sm tracking-wide rounded-xl transition-colors shadow-md shadow-orange/20"
         >
           <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
@@ -2046,14 +2108,14 @@ export default function InvoiceInProgressClient({ invoice, isDetailer = false }:
           </div>
           <button
             onClick={handleSave}
-            disabled={saving}
+            disabled={saving || held}
             className="flex items-center justify-center gap-1.5 px-4 py-3 bg-white/10 hover:bg-white/15 disabled:opacity-50 text-white font-condensed font-bold text-xs tracking-wide rounded-xl transition-colors border border-white/15"
           >
             {saving ? 'Saving…' : 'Save'}
           </button>
           <button
             onClick={() => setShowFinalizeModal(true)}
-            disabled={saving || finalizing}
+            disabled={saving || finalizing || held}
             className="flex items-center justify-center gap-1.5 px-4 py-3 bg-[#FF6600] hover:bg-orange-600 disabled:opacity-50 text-white font-condensed font-bold text-xs tracking-wide rounded-xl transition-colors"
           >
             Finalize
@@ -2081,6 +2143,30 @@ export default function InvoiceInProgressClient({ invoice, isDetailer = false }:
           vin={invoice.vehicle?.vin ?? null}
           onClose={() => setShowDiagPanel(false)}
         />
+      )}
+
+      {showReturnModal && workOrderHold && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4">
+          <div className="w-full max-w-sm bg-[#1a1a1a] border border-white/15 rounded-2xl p-6 space-y-4">
+            <p className="text-white font-semibold">Edit {workOrderHold.workOrderNumber ?? 'the work order'}?</p>
+            <p className="text-white/50 text-sm leading-relaxed">
+              This sends <span className="font-mono text-orange">{invoice.invoice_number}</span> back to its work
+              order so you can change the lines, the description and the tax there. When you press Create
+              Invoice on the work order, this invoice is rebuilt from it and keeps its number. Anything added
+              on this screen since (extra parts, labor, notes) is replaced by what the work order holds.
+            </p>
+            <div className="flex gap-3">
+              <button onClick={handleReturnToWorkOrder} disabled={returning}
+                className="flex-1 px-4 py-2.5 bg-[#FF6600] hover:bg-orange-600 disabled:opacity-50 text-white font-semibold text-sm rounded-lg transition-colors">
+                {returning ? 'Opening…' : 'Yes, edit work order'}
+              </button>
+              <button onClick={() => setShowReturnModal(false)} disabled={returning}
+                className="flex-1 px-4 py-2.5 border border-white/15 text-white/60 hover:text-white text-sm rounded-lg transition-colors">
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {showFinalizeModal && (

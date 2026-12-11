@@ -243,6 +243,23 @@ export async function DELETE(
     )
   }
 
+  // A work order sent back from its in-progress invoice (lib/invoice-work-order-hold)
+  // is unlocked, but its invoice is still waiting on it. Deleting it would strand that
+  // invoice with nothing to rebuild it from.
+  const { data: waiting } = await supabase
+    .from('invoices')
+    .select('invoice_number')
+    .eq('user_id', user.id)
+    .eq('source_work_order_id', id)
+    .eq('invoice_status', 'in_progress')
+    .limit(1)
+  if (waiting?.length) {
+    return NextResponse.json(
+      { error: `Invoice ${waiting[0].invoice_number} is waiting on this work order, so it cannot be deleted. Press Create Invoice to bring the invoice up to date.` },
+      { status: 409 },
+    )
+  }
+
   const { error } = await supabase.from('work_orders').delete().eq('id', id).eq('user_id', user.id)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ ok: true })

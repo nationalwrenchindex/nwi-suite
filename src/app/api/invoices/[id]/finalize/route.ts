@@ -4,6 +4,7 @@
 
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { heldMessage, readWorkOrderHold } from '@/lib/invoice-work-order-hold'
 import { computeDueDate, DEFAULT_PAYMENT_TERMS, isMissingPaymentTermsColumn } from '@/lib/hd/payment-terms'
 import { deductForInvoice, releaseAllocations } from '@/lib/inventory/ledger'
 import { recordTermsSnapshot } from '@/lib/document-terms'
@@ -48,6 +49,13 @@ export async function POST(
       { error: 'Only in-progress invoices can be finalized.' },
       { status: 400 }
     )
+  }
+
+  // HELD (lib/invoice-work-order-hold): its work order is being corrected and has not
+  // rebuilt it yet. Finalizing now would bill the figures the shop is correcting.
+  {
+    const hold = await readWorkOrderHold(supabase, user.id, { id, source_work_order_id: invoice.source_work_order_id })
+    if (hold?.held) return NextResponse.json({ error: heldMessage(hold) }, { status: 409 })
   }
 
   // Pull the shop's defaults for anything the invoice has not set itself. One read

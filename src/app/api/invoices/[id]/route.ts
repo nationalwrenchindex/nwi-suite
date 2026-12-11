@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { heldMessage, readWorkOrderHold } from '@/lib/invoice-work-order-hold'
 import { getCurrentFuelPrice } from '@/lib/fuel-price'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { parseDiscount } from '@/lib/document-discount'
@@ -302,6 +303,14 @@ export async function PUT(
   }
 
   const updates: Record<string, unknown> = { status: dbStatus }
+
+  // HELD (lib/invoice-work-order-hold): never mark paid an invoice whose work order is
+  // out being corrected - the payment would record against figures about to change.
+  if (dbStatus === 'paid') {
+    const { data: srcRow } = await supabase.from('invoices').select('source_work_order_id').eq('id', id).eq('user_id', user.id).single()
+    const hold = await readWorkOrderHold(supabase, user.id, { id, source_work_order_id: srcRow?.source_work_order_id })
+    if (hold?.held) return NextResponse.json({ error: heldMessage(hold) }, { status: 409 })
+  }
 
   if (dbStatus === 'paid') {
     updates.paid_at        = new Date().toISOString()

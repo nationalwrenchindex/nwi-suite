@@ -2065,7 +2065,9 @@ async function flowHD(): Promise<void> {
         : 'no tax row rendered - this target predates the one-block change')
   }
 
-  const hdInv = (await rest('hd_invoices?select=id,invoice_number,total&order=invoice_number.desc&limit=1'))[0]
+  // The OWNER's newest: unscoped, this picked another account's invoice (INV-2026-5004 on
+  // c4eb7a5e, Dec 10), which the owner's session correctly cannot open.
+  const hdInv = (await rest(`hd_invoices?select=id,invoice_number,total&user_id=eq.${OWNER}&order=invoice_number.desc&limit=1`))[0]
   if (!record(F, 'an HD invoice exists to open', !!hdInv, hdInv ? String(hdInv.invoice_number) : 'none')) return
   for (const [label, path] of [['detail', `/hd/invoices/${hdInv.id}`], ['edit', `/hd/invoices/${hdInv.id}/edit`]] as const) {
     const pg = await page(path)
