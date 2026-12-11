@@ -13,6 +13,7 @@
 // Shared document rules (shop block, dates, labour labelling, addresses) live in
 // src/lib/invoice-document.ts so the HD surfaces cannot drift from this one again.
 
+import { exemptionPrintLine, parseExemption } from '@/lib/tax-exemption'
 import { notFound } from 'next/navigation'
 import { createServiceClient } from '@/lib/supabase/service'
 import { BrandFooter } from '@/components/BrandHeader'
@@ -364,6 +365,12 @@ export default async function PublicInvoicePage(
   const { data: odoRow } = await sc
     .from('invoices').select('mileage_at_service').eq('id', inv.id).maybeSingle()
   const odometer = odometerLine(odoRow as Record<string, unknown> | null)
+  // The tax exemption and its certificate (migration 198): its own read, so an invoice
+  // on a database without 198 renders exactly as before. Stated on the customer's copy
+  // because the certificate number is the record of why the tax line is a dash.
+  const { data: exRow, error: exErr } = await sc
+    .from('invoices').select('tax_exemption').eq('id', inv.id).maybeSingle()
+  const exemptLine = exErr ? null : exemptionPrintLine(parseExemption((exRow as { tax_exemption?: unknown } | null)?.tax_exemption))
 
   const isPaid = inv.invoice_status === 'paid'
 
@@ -795,6 +802,11 @@ export default async function PublicInvoicePage(
                     Those fall through to the single Tax line they were sent with: an
                     invoice the customer has already received must not start
                     describing itself differently. */}
+                {exemptLine && (
+                  <div data-testid="invoice-exemption-line" className="py-2 text-sm" style={{ color: MUTED, borderBottom: `1px solid ${RULE}` }}>
+                    {exemptLine}
+                  </div>
+                )}
                 {taxBreakdown ? (
                   taxRows.map(r => (
                     <div

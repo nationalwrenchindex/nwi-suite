@@ -15,6 +15,10 @@
 // including the parts/labor tax split, so this form and the quote editor cannot
 // disagree about one job's money.
 
+import { customerExemption, exemptSettings } from '@/lib/tax-exemption'
+import TaxExemptionField, {
+  draftFromExemption, exemptionDraftError, exemptionFromDraft, type ExemptionDraft,
+} from '@/components/shared/TaxExemptionField'
 import { useEffect, useState } from 'react'
 import CustomerUnitPicker from '@/components/work-orders/CustomerUnitPicker'
 import LineItemEditor from '@/components/shared/LineItemEditor'
@@ -106,8 +110,22 @@ export default function NewQuoteForm({
   // fetch resolves this falls back to the single rate, so nothing on screen is ever
   // briefly wrong in the exempt direction. Shop supplies is a percentage of the PARTS
   // TOTAL AS QUOTED - post-markup - so a quote and the invoice it becomes agree.
+  // THE TAX EXEMPTION (migration 198): the customer's default when one is picked, and
+  // editable for this quote alone. Applied per bucket to the settings it is priced under.
+  const [exDraft, setExDraft] = useState<ExemptionDraft>(() => draftFromExemption(null))
+  useEffect(() => {
+    if (!customerId) { setExDraft(draftFromExemption(null)); return }
+    let live = true
+    fetch(`/api/customers/${customerId}`)
+      .then(r => r.json())
+      .then(j => { if (live) setExDraft(draftFromExemption(customerExemption(j?.customer))) })
+      .catch(() => {})
+    return () => { live = false }
+  }, [customerId])
+  const exemption = exemptionFromDraft(exDraft)
   const docMoney = documentMoney({
-    items, markupPct, laborRate, taxPct, taxSettings,
+    items, markupPct, laborRate, taxPct,
+    taxSettings: exemptSettings(taxSettings, exemption, null, taxSettings),
     extrasSettings, extras: { travelHours, mileageMiles },
     discount: discountFromDraft(discountDraft),
     serviceCall,
@@ -123,6 +141,10 @@ export default function NewQuoteForm({
     }
     if (docMoney.discountError) {
       setError(docMoney.discountError)
+      return
+    }
+    if (exemptionDraftError(exDraft)) {
+      setError(exemptionDraftError(exDraft))
       return
     }
     if (withExtras.grandTotal < 0) {
@@ -152,6 +174,8 @@ export default function NewQuoteForm({
           // inside tax_amount and grand_total, and what was taxed.
           ...docMoney.columns,
           ...odometerBody(odometer, false),
+          // Only when exempt, so a quote without one saves on a database without 198.
+          ...(exemption ? { tax_exemption: exemption } : {}),
         }),
       })
       const json = await res.json()
@@ -280,6 +304,7 @@ export default function NewQuoteForm({
       )}
 
       <div className="pt-3 border-t border-white/8">
+        <TaxExemptionField value={exDraft} onChange={setExDraft} disabled={saving} testId="quote-tax-exemption" />
         <DiscountEditor value={discountDraft} onChange={setDiscountDraft}
           applied={docMoney.discount} error={docMoney.discountError} />
       </div>

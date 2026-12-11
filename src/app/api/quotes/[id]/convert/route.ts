@@ -6,6 +6,7 @@ import { writeToleratingMigration142 } from '@/lib/migration-142'
 import { carriedTerms } from '@/lib/document-terms'
 import { serviceCallColumns, serviceCallOf, writeToleratingServiceCall } from '@/lib/service-call'
 import { odometerCarry } from '@/lib/odometer'
+import { parseExemption } from '@/lib/tax-exemption'
 
 const INVOICE_SELECT = `
   *,
@@ -170,6 +171,8 @@ export async function POST(
     // column since 098; only written when the quote recorded one.
     ...odometerCarry(q),
     source_quote_id: quote.id,
+    // The tax exemption and its certificate (migration 198), carried as recorded.
+    ...(parseExemption(q.tax_exemption) ? { tax_exemption: parseExemption(q.tax_exemption) } : {}),
     job_notes:       null,
     shop_supplies:   [],
     additional_parts: [],

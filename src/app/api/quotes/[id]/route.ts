@@ -5,6 +5,7 @@
 import { NextResponse } from 'next/server'
 import { isMissingTaxBreakdownColumn } from '@/lib/tax'
 import { discountForWrite, isMissing165Column, MIGRATION_165_MESSAGE } from '@/lib/document-discount'
+import { exemptionForWrite, isMissing198Column, MIGRATION_198_MESSAGE } from '@/lib/tax-exemption'
 import { createClient } from '@/lib/supabase/server'
 import { isMissingServiceCallColumn, serviceCallFee, serviceCallFromBody, MIGRATION_180_MESSAGE } from '@/lib/service-call'
 import { odometerFromBody, withoutMissingOdometer } from '@/lib/odometer'
@@ -148,6 +149,10 @@ export async function PUT(
   // anything else must add up.
   const discount = discountForWrite((body as unknown as Record<string, unknown>).discount)
   if ('error' in discount) return NextResponse.json({ error: discount.error }, { status: 422 })
+  // The tax exemption (migration 198): only when sent; null clears; certificate required.
+  const exemptionSent = 'tax_exemption' in (body as unknown as Record<string, unknown>)
+  const exemptionIn = exemptionForWrite((body as unknown as Record<string, unknown>).tax_exemption)
+  if ('error' in exemptionIn) return NextResponse.json({ error: exemptionIn.error }, { status: 422 })
   // The odometer at this service (migration 184): only when sent; unreadable is a 400.
   const odometer = odometerFromBody(body as unknown as Record<string, unknown>)
   if ('error' in odometer) return NextResponse.json({ error: odometer.error }, { status: 400 })
@@ -221,6 +226,7 @@ export async function PUT(
   // wipe a breakdown that is already on the row.
   if (body.tax_breakdown !== undefined) updatePayload.tax_breakdown = body.tax_breakdown ?? null
   if (!discount.skip && !isDetailer) updatePayload.discount = discount.value
+  if (exemptionSent) updatePayload.tax_exemption = exemptionIn.value
   if (isDetailer) {
     updatePayload.service_lines = (body.service_lines ?? []).filter(
       (sl) => typeof sl.service_name === 'string' && sl.service_name.trim().length > 0
@@ -272,6 +278,20 @@ export async function PUT(
       return NextResponse.json({ error: MIGRATION_165_MESSAGE }, { status: 409 })
     }
     delete updatePayload.discount
+    ;({ data: updated, error: updateErr } = await supabase
+      .from('quotes')
+      .update(updatePayload)
+      .eq('id', id)
+      .eq('user_id', user.id)
+      .select(QUOTE_SELECT)
+      .single())
+  }
+
+  // Before 198: clearing an exemption that cannot exist is dropped and retried; setting
+  // one is refused.
+  if (updateErr && isMissing198Column(updateErr)) {
+    if (updatePayload.tax_exemption) return NextResponse.json({ error: MIGRATION_198_MESSAGE }, { status: 409 })
+    delete updatePayload.tax_exemption
     ;({ data: updated, error: updateErr } = await supabase
       .from('quotes')
       .update(updatePayload)

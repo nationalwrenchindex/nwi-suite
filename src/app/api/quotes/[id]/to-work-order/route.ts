@@ -17,6 +17,7 @@ import { WORK_ORDER_SELECT } from '@/app/api/work-orders/list'
 import { parseDiscount } from '@/lib/document-discount'
 import { serviceCallColumns, serviceCallOf, writeToleratingServiceCall } from '@/lib/service-call'
 import { odometerCarry, odometerRefusal, writeToleratingOdometer } from '@/lib/odometer'
+import { parseExemption } from '@/lib/tax-exemption'
 
 export const dynamic = 'force-dynamic'
 
@@ -115,6 +116,9 @@ export async function POST(
       // The odometer taken at the quote (migration 184), frozen - never re-read from
       // the vehicle. Only when there is one, so a quote without one converts as before.
       ...odometerCarry(quote as Record<string, unknown>),
+      // The tax exemption the quote was priced under (migration 198), with its
+      // certificate. Only when there is one, so a quote without converts as before.
+      ...(parseExemption(quote.tax_exemption) ? { tax_exemption: parseExemption(quote.tax_exemption) } : {}),
       source:               'quote',
       source_quote_id:      quote.id,
     }, row => writeToleratingOdometer(row, r => supabase.from('work_orders').insert(r).select(WORK_ORDER_SELECT).single())))

@@ -16,6 +16,7 @@ import { WORK_ORDER_SELECT } from '../list'
 import { discountForWrite, isMissing165Column, MIGRATION_165_MESSAGE } from '@/lib/document-discount'
 
 import { allocateForWorkOrder, partLinesFromJson } from '@/lib/inventory/ledger'
+import { exemptionForWrite, isMissing198Column, MIGRATION_198_MESSAGE } from '@/lib/tax-exemption'
 
 export const dynamic = 'force-dynamic'
 
@@ -131,6 +132,13 @@ export async function PATCH(
     if (!d.skip) updates.discount = d.value
   }
 
+  // The tax exemption (migration 198): checked, certificate required; null clears it.
+  if ('tax_exemption' in body) {
+    const ex = exemptionForWrite(body.tax_exemption)
+    if ('error' in ex) return NextResponse.json({ error: ex.error }, { status: 422 })
+    updates.tax_exemption = ex.value
+  }
+
   // ── Migration 142 ──
   for (const k of [
     'travel_hours', 'travel_rate', 'travel_amount',
@@ -175,6 +183,14 @@ export async function PATCH(
   if (error && isMissing165Column(error)) {
     if (updates.discount) return NextResponse.json({ error: MIGRATION_165_MESSAGE }, { status: 409 })
     delete updates.discount
+    ;({ data, error } = await write(updates))
+  }
+
+  // Before 198: clearing an exemption that cannot exist is dropped and retried; setting
+  // one is refused, never stored as an untaxed total with no record of why.
+  if (error && isMissing198Column(error)) {
+    if (updates.tax_exemption) return NextResponse.json({ error: MIGRATION_198_MESSAGE }, { status: 409 })
+    delete updates.tax_exemption
     ;({ data, error } = await write(updates))
   }
 

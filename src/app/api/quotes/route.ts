@@ -4,6 +4,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { isMissingTaxBreakdownColumn, withoutTaxBreakdown } from '@/lib/tax'
 import { discountForWrite, isMissing165Column, MIGRATION_165_MESSAGE } from '@/lib/document-discount'
+import { exemptionForWrite, isMissing198Column, MIGRATION_198_MESSAGE } from '@/lib/tax-exemption'
 import { createClient } from '@/lib/supabase/server'
 import { isMissingServiceCallColumn, serviceCallFee, serviceCallFromBody, MIGRATION_180_MESSAGE } from '@/lib/service-call'
 import { odometerFromBody, withoutMissingOdometer } from '@/lib/odometer'
@@ -132,6 +133,9 @@ export async function POST(req: NextRequest) {
   // The discount (migration 165), checked to add up. Written only when there is one.
   const discount = discountForWrite(body.discount)
   if ('error' in discount) return NextResponse.json({ error: discount.error }, { status: 422 })
+  // The tax exemption (migration 198), certificate required. Written only when there is one.
+  const exemptionIn = exemptionForWrite(body.tax_exemption)
+  if ('error' in exemptionIn) return NextResponse.json({ error: exemptionIn.error }, { status: 422 })
 
   // The odometer at this service (migration 184), parsed; unreadable is a 400. Written
   // only when there is a reading, so a quote without one saves on a database without 184.
@@ -219,6 +223,7 @@ export async function POST(req: NextRequest) {
   }
   if (taxBreakdown) insertData.tax_breakdown = taxBreakdown
   if (!discount.skip && discount.value) insertData.discount = discount.value
+  if (exemptionIn.value) insertData.tax_exemption = exemptionIn.value
   if (body.po_number) insertData.po_number = String(body.po_number)
   if (odometer.update.mileage_at_service != null) insertData.mileage_at_service = odometer.update.mileage_at_service
 
@@ -263,6 +268,10 @@ export async function POST(req: NextRequest) {
   // shortfall, so before 165 a quote WITH a discount is refused, not trimmed.
   if (error && isMissing165Column(error)) {
     return NextResponse.json({ error: MIGRATION_165_MESSAGE }, { status: 409 })
+  }
+  // Before 198 a quote WITH an exemption is refused, never saved untaxed without why.
+  if (error && isMissing198Column(error)) {
+    return NextResponse.json({ error: MIGRATION_198_MESSAGE }, { status: 409 })
   }
 
   // Before 184: a quote WITH a reading is refused, naming the migration, rather than

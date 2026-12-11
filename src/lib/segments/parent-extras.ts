@@ -33,6 +33,7 @@ import {
 import { isBillable, type SegmentStatus } from '@/types/segments'
 import { applyDiscount, parseDiscount } from '@/lib/document-discount'
 import { serviceCallBuckets, serviceCallOf } from '@/lib/service-call'
+import { exemptSettings, parseExemption } from '@/lib/tax-exemption'
 
 const LD = PARENTS.ld
 
@@ -249,8 +250,18 @@ export async function syncParentExtras(
       // An LD work order that RECORDED what it taxed keeps those terms; one that did
       // not (a new record whose form lost the race to the profile fetch) still takes
       // the shop's settings, which is the case this function was written to fix.
-      const taxSettings = documentTaxSettings(p.tax_breakdown, taxSettingsFrom(taxProfile), Number(p.tax_percent ?? 0))
+      const recordedTerms = documentTaxSettings(p.tax_breakdown, taxSettingsFrom(taxProfile), Number(p.tax_percent ?? 0))
         ?? taxSettingsFrom(taxProfile)
+      // THE TAX EXEMPTION (migration 198), as this work order records it. Without this a
+      // NEW exempt work order - created with no breakdown stored - was re-taxed here on
+      // the shop's settings. Read on its own so a database without 198 has none.
+      let exemption = null as ReturnType<typeof parseExemption>
+      {
+        const { data: eRow, error: eErr } = await supabase
+          .from(spec.table).select('tax_exemption').eq('id', parentId).eq('user_id', userId).maybeSingle()
+        if (!eErr) exemption = parseExemption((eRow as { tax_exemption?: unknown } | null)?.tax_exemption)
+      }
+      const taxSettings = exemptSettings(recordedTerms, exemption, null, taxSettingsFrom(taxProfile)) ?? recordedTerms
 
       const laborBase = await lineItemLaborBase(supabase, parentId, userId)
       const buckets   = extrasTaxBuckets(extras)

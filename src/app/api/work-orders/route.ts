@@ -11,6 +11,7 @@ import { serviceCallFromBody, writeToleratingServiceCall } from '@/lib/service-c
 import { odometerFromBody, odometerRefusal, writeToleratingOdometer } from '@/lib/odometer'
 import { syncParentExtrasQuietly } from '@/lib/segments/parent-extras'
 import { hasWorkOrders } from '@/lib/work-orders'
+import { exemptionForWrite, isMissing198Column, MIGRATION_198_MESSAGE } from '@/lib/tax-exemption'
 import { insertWithWorkOrderNumber } from '@/lib/work-order-number'
 import { WORK_ORDER_STATUSES, type WorkOrderStatus } from '@/types/work-orders'
 import { WORK_ORDER_SELECT, WORK_ORDER_PAGE_SIZE } from './list'
@@ -129,6 +130,11 @@ export async function POST(request: NextRequest) {
   const discount = discountForWrite(body.discount)
   if ('error' in discount) return NextResponse.json({ error: discount.error }, { status: 422 })
   if (!discount.skip && discount.value) (insert as Record<string, unknown>).discount = discount.value
+  // The tax exemption (migration 198), certificate required. Written only when there is
+  // one, and before 198 a work order WITH one is refused rather than saved taxed.
+  const exemptionIn = exemptionForWrite(body.tax_exemption)
+  if ('error' in exemptionIn) return NextResponse.json({ error: exemptionIn.error }, { status: 422 })
+  if (exemptionIn.value) (insert as Record<string, unknown>).tax_exemption = exemptionIn.value
   // The service call fee (migration 180), only when sent. Before 180 a fee is refused
   // by writeToleratingServiceCall below; none is written without the columns.
   const serviceCall = serviceCallFromBody(body as Record<string, unknown>)
@@ -151,6 +157,9 @@ export async function POST(request: NextRequest) {
   if (refused) return NextResponse.json({ error: refused }, { status: 409 })
   if (error && isMissing165Column(error)) {
     return NextResponse.json({ error: MIGRATION_165_MESSAGE }, { status: 409 })
+  }
+  if (error && isMissing198Column(error)) {
+    return NextResponse.json({ error: MIGRATION_198_MESSAGE }, { status: 409 })
   }
   if (error || !data) {
     console.error('[POST /api/work-orders]', error)
