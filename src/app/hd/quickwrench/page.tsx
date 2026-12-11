@@ -16,6 +16,7 @@ import { money } from '@/lib/format'
 import { textTone, tint, ON_FILL } from '@/lib/hd/text-tone'
 import SaveDiagnosticToDocument, { type SnapshotMeta } from '@/components/hd/SaveDiagnosticToDocument'
 import type { SnapshotTool } from '@/lib/hd/diagnostic-snapshots'
+import { parseDiagnosisLabor, tenthsMidpoint, type LaborEstimate as StatedLabor } from '@/lib/labor-estimate'
 
 // Best-effort parse of the Parts Manager result text into structured parts for
 // delivery. Each meaningful line → { name, oem } with any part-number token pulled out.
@@ -741,17 +742,15 @@ function stripLaborLines(content: string): string {
     .trim()
 }
 
-// Pull book/mobile hours out of the diagnostic text. Returns null when neither
-// is present so the block renders nothing.
+// The book/mobile hours the diagnostic text states - THE SAME figures the hand-off
+// bills (parseDiagnosisLabor: labelled lines only, a range's midpoint in tenths), so
+// the block on screen never says one number while the quote line says another. It
+// used to read only a single "Book Time: N hours" and missed the truck prompt's
+// "Estimated Labor: 1.5-3.0 hours" and any range. Null when neither is stated.
 function extractLaborTimes(text: string): { book: number; mobile: number } | null {
-  const bookM   = text.match(/book time:\s*([\d.]+)\s*hours?/i)
-  const mobileM = text.match(/mobile\s*(?:field\s*)?time:\s*([\d.]+)\s*hours?/i)
-  const book    = bookM   ? parseFloat(bookM[1])   : NaN
-  const mobile  = mobileM ? parseFloat(mobileM[1]) : NaN
-  if (!Number.isFinite(book) && !Number.isFinite(mobile)) return null
-  const b = Number.isFinite(book)   ? book   : mobile
-  const m = Number.isFinite(mobile) ? mobile : book
-  return { book: b, mobile: m }
+  const { book, mobile } = parseDiagnosisLabor(text)
+  if (!book || !mobile) return null
+  return { book: book.suggested, mobile: mobile.suggested }
 }
 
 function LaborEstimate({ book, mobile, rate }: { book: number; mobile: number; rate: number | null }) {
@@ -853,6 +852,7 @@ interface RepairItem {
   /** The top of a ranged card (166). NULL = a single value. The column is _high, not _max. */
   mobile_hours_high?:     number | null
   shop_hours:             number | null
+  shop_hours_high?:       number | null
   /** 166: what kind of equipment the card is for. NULL = general, shown on every tab. */
   equipment_type?:        string | null
   requires_refrigeration: boolean
@@ -860,6 +860,58 @@ interface RepairItem {
   refrigeration_hours:    number | null
   notes:                  string | null
   is_master:              boolean
+}
+
+/** A labor line as the hand-off carries it to the quote, work order or invoice form. */
+interface HandoffLine {
+  id:                     string
+  type:                   'labor'
+  description:            string
+  book_hours:             number
+  book_hours_max:         number
+  mobile_hours:           number
+  mobile_hours_max:       number
+  requires_refrigeration: boolean
+  recharge_added:         boolean
+  part_number:            string
+  quantity:               number
+  unit_cost:              number
+  amount:                 number
+  amount_max:             number
+  /** The AI's stated range behind these hours: the line reads ESTIMATED (lib/labor-estimate). */
+  labor_estimate?:        StatedLabor
+  /** The work order's 1-hour Diagnostic Fee line: billed, never counted as job hours. */
+  diagnostic_fee_line?:   true
+}
+
+/** A card's hours: the midpoint of its range in tenths, or its single value. */
+function cardHours(lo: number | null | undefined, hi: number | null | undefined): number {
+  const l = Number(lo ?? 0), h = Number(hi)
+  return hi != null && Number.isFinite(h) && h > l ? tenthsMidpoint(l, h) : l
+}
+
+/**
+ * The diagnosis line's hours. A verified alarm code's own times (hd_alarm_codes, sent on
+ * tk_sources) come first; else the labor the answer states, as a midpoint in tenths and
+ * marked ESTIMATED (parseDiagnosisLabor); else NO hours - the line arrives at 0 for the
+ * tech to fill, never at a fixed figure nobody stated.
+ */
+function diagnosisHours(analysis: string, verified: { book: number | null; mobile: number | null } = { book: null, mobile: null }) {
+  let mobile: number, book: number, estimate: StatedLabor | null = null
+  if (verified.mobile != null || verified.book != null) {
+    mobile = (verified.mobile ?? verified.book) as number
+    book   = (verified.book ?? verified.mobile) as number
+  } else {
+    const parsed = parseDiagnosisLabor(analysis)
+    mobile   = parsed.mobile?.suggested ?? 0
+    book     = parsed.book?.suggested ?? mobile
+    estimate = parsed.mobile
+  }
+  return {
+    book_hours: book, book_hours_max: book,
+    mobile_hours: mobile, mobile_hours_max: mobile,
+    ...(estimate ? { labor_estimate: estimate } : {}),
+  }
 }
 
 // Best-effort map of a REEFER diagnostic result to a repair-item category. Returns
@@ -2118,7 +2170,9 @@ export default function HDQuickWrenchPage() {
       : (laborRate != null ? { labor_rate: laborRate } : {})
   }
 
-  const DIAG_FEE_LINE = () => ({
+  // Marked, so the scheduler bills it but never counts it as job hours (HDCalendarClient):
+  // a fee is not time the job takes.
+  const DIAG_FEE_LINE = (): HandoffLine => ({
     id:                     crypto.randomUUID(),
     type:                   'labor' as const,
     description:            'Diagnostic Fee',
@@ -2128,6 +2182,7 @@ export default function HDQuickWrenchPage() {
     recharge_added:         false,
     part_number: '', quantity: 1, unit_cost: 0,
     amount: 0, amount_max: 0,
+    diagnostic_fee_line:    true,
   })
 
   // The unit's last known hours: the picked Intel Hub unit's record, else the profile's.
@@ -2196,10 +2251,9 @@ export default function HDQuickWrenchPage() {
           id:                     crypto.randomUUID(),
           type:                   'labor' as const,
           description:            `HD Diagnostic & Repair — ${manufacturer} ${model} ${codeLabel}${disp ? ' (' + disp + ')' : ''}`,
-          book_hours:             bookTime   ?? 1.0,
-          book_hours_max:         bookTime   ?? 1.5,
-          mobile_hours:           mobileTime ?? 1.5,
-          mobile_hours_max:       mobileTime ?? 2.0,
+          // A verified code's own times, else the labor the answer states, else none -
+          // never the fixed 1.0 book / 1.5 mobile this used to send whatever was said.
+          ...diagnosisHours(analysis, { book: bookTime, mobile: mobileTime }),
           requires_refrigeration: false,
           recharge_added:         false,
           part_number: '', quantity: 1, unit_cost: 0,
@@ -2245,8 +2299,9 @@ export default function HDQuickWrenchPage() {
           id:                     crypto.randomUUID(),
           type:                   'labor' as const,
           description:            `Truck Engine Diagnostic & Repair — ${truckBrand} ${engineModel} ${codeLabel}`,
-          book_hours:             1.0, book_hours_max:   1.5,
-          mobile_hours:           1.5, mobile_hours_max: 2.0,
+          // The "Estimated Labor:" the answer states, its midpoint in tenths, marked
+          // ESTIMATED - this was a fixed 1.0 book / 1.5 mobile whatever the AI said.
+          ...diagnosisHours(truckAnalysis),
           requires_refrigeration: false,
           recharge_added:         false,
           part_number: '', quantity: 1, unit_cost: 0,
@@ -2353,11 +2408,13 @@ export default function HDQuickWrenchPage() {
 
   // Build labor lines for the selected repair items. A refrigeration repair also
   // adds its refrigeration service as a separate labor line.
-  function buildRepairLines() {
-    const lines: ReturnType<typeof DIAG_FEE_LINE>[] = []
+  // A ranged card bills its MIDPOINT in tenths (cardHours) - the labor modal's rule. It
+  // billed the low end: the range was in mobile_hours_high, which this never read.
+  function buildRepairLines(): HandoffLine[] {
+    const lines: HandoffLine[] = []
     for (const item of repairItems.filter(it => selectedRepairIds.includes(it.id))) {
-      const mobile = Number(item.mobile_hours ?? 0)
-      const book   = Number(item.shop_hours ?? item.mobile_hours ?? 0)
+      const mobile = cardHours(item.mobile_hours, item.mobile_hours_high)
+      const book   = item.shop_hours != null ? cardHours(item.shop_hours, item.shop_hours_high) : mobile
       lines.push({
         id:                     crypto.randomUUID(),
         type:                   'labor' as const,
@@ -5737,6 +5794,9 @@ function TrailerABSPanel({
 
     const low  = result.labor?.low ?? 1.0
     const high = Math.max(low, result.labor?.high ?? 1.5)
+    // The range bills its MIDPOINT in tenths, as every labor range does (it billed the
+    // low end). The table's own range stays in the notes' "Labor basis".
+    const billed = tenthsMidpoint(low, high)
     const fault = result.faultDescription
     const partLines = result.parts.map(p => [p.partNumber, p.name].filter(Boolean).join(' ')).filter(Boolean)
 
@@ -5756,14 +5816,14 @@ function TrailerABSPanel({
         id:                     crypto.randomUUID(),
         type:                   'labor' as const,
         description:            `Trailer ABS Diagnosis & Repair — ${brand.label} blink code ${code}${fault ? ` (${fault.slice(0, 70)})` : ''}`,
-        book_hours:             low, book_hours_max:   high,
-        mobile_hours:           low, mobile_hours_max: high,
+        book_hours:             billed, book_hours_max:   billed,
+        mobile_hours:           billed, mobile_hours_max: billed,
         requires_refrigeration: false,
         recharge_added:         false,
         part_number: '', quantity: 1, unit_cost: 0,
         // The destination form re-prices these from the hours at its own rate.
-        amount:     parseFloat((low  * (laborRate ?? 0)).toFixed(2)),
-        amount_max: parseFloat((high * (laborRate ?? 0)).toFixed(2)),
+        amount:     parseFloat((billed * (laborRate ?? 0)).toFixed(2)),
+        amount_max: parseFloat((billed * (laborRate ?? 0)).toFixed(2)),
       }],
     }
   }
