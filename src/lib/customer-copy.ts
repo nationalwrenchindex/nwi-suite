@@ -31,6 +31,60 @@ export function customerLines<T>(lines: T[] | null | undefined, unitCostIsCost: 
   })
 }
 
+// ─── The HD public quote: an ALLOWLIST ─────────────────────────────────────────
+//
+// customerLines above is a denylist: it removes the cost keys it knows about and passes
+// every other key through, so a key added to a line later ships to the customer's
+// browser without anyone deciding it should. The HD approval page (/hd/quote/[token])
+// is projected through the lists below instead: a key reaches the customer only by
+// being written here, and every key here is one HDQuoteApprovalClient renders.
+//
+// What stays OFF the page payload by being absent here: the shop's user_id, notes,
+// customer_phone, customer_email, public_token (the page reads its token from the
+// URL), labor_hours, travel_rate, mileage_rate, customer_response_note, the record's
+// own bookkeeping (id, status, created_at, approval_method, customer_po_number), and on
+// each line the top of a quoted range (book_hours_max, mobile_hours_max, amount_max),
+// repair_item_id, unit_cost and the cost/markup keys.
+
+/** The line keys the HD approval page renders. */
+export const HD_QUOTE_CUSTOMER_LINE_KEYS = [
+  'type', 'description', 'part_number', 'quantity', 'mobile_hours', 'book_hours', 'amount',
+] as const
+
+/** The quote keys the HD approval page renders. */
+export const HD_QUOTE_CUSTOMER_KEYS = [
+  'quote_number', 'customer_name',
+  'unit_manufacturer', 'unit_model', 'unit_serial', 'unit_number',
+  'truck_make', 'truck_model', 'vin', 'unit_hours', 'vehicle_odometer',
+  'complaint', 'diagnosis',
+  'labor_rate', 'subtotal_labor', 'subtotal_parts',
+  'diagnostic_fee', 'road_call_fee', 'service_call_fee',
+  'travel_hours', 'travel_amount', 'mileage_miles', 'mileage_amount',
+  'shop_supplies_percent_applied', 'shop_supplies_fee',
+  'tax_rate', 'tax_amount', 'tax_breakdown', 'total',
+  'payment_terms', 'discount', 'terms_snapshot',
+  'valid_until', 'approved_at', 'declined_at',
+] as const
+
+function pick(row: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const k of keys) if (k in row) out[k] = row[k]
+  return out
+}
+
+/** HD quote lines as the customer's approval page may hold them: allowlisted keys only. */
+export function customerHdQuoteLines(lines: unknown): Array<Record<string, unknown>> {
+  if (!Array.isArray(lines)) return []
+  return lines
+    .filter((l): l is Record<string, unknown> => !!l && typeof l === 'object')
+    .map(l => pick(l, HD_QUOTE_CUSTOMER_LINE_KEYS))
+}
+
+/** An HD quote row as the customer's approval page may hold it: allowlisted keys only. */
+export function customerHdQuote(row: Record<string, unknown>): Record<string, unknown> {
+  return { ...pick(row, HD_QUOTE_CUSTOMER_KEYS), line_items: customerHdQuoteLines(row.line_items) }
+}
+
 /** The per-unit price a customer reads for a line: what they pay divided by how many. */
 export function customerUnitPrice(total: number | null | undefined, qty: number | null | undefined): number | null {
   const t = Number(total), q = Number(qty)

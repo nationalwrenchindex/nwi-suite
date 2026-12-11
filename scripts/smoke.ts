@@ -2333,7 +2333,8 @@ async function flowN(): Promise<void> {
 
   // CASE 1b: the page renders with NO login. A bare fetch, no cookie.
   const pub = await fetch(`${BASE}/hd/quote/${token}`, { redirect: 'follow' })
-  const pubText = pub.ok ? visibleText(await pub.text()) : ''
+  const pubHtml = pub.ok ? await pub.text() : ''
+  const pubText = visibleText(pubHtml)
   const finalPath = new URL(pub.url).pathname
   record(F, 'the approval page renders without a login',
     pub.ok && finalPath.startsWith('/hd/quote/'),
@@ -2341,6 +2342,22 @@ async function flowN(): Promise<void> {
   record(F, 'and it shows the quote number and total',
     pubText.includes(String(quote.quote_number)) && pubText.includes('449.00'),
     `${quote.quote_number}, 449.00`)
+
+  // THE PAGE PAYLOAD, not the rendered text: the props serialized into the client
+  // component ship in the HTML whether or not anything renders them (customerHdQuote,
+  // lib/customer-copy). A key present with a null value still ships its name, so each
+  // is looked for as a serialized object key. This quote carries travel_rate,
+  // mileage_rate, labor_hours and cost/markup on its part line, so every one of these
+  // was in the payload before the allowlist.
+  const NOT_SHIPPED = ['user_id', 'notes', 'customer_phone', 'customer_email', 'public_token', 'labor_hours',
+    'travel_rate', 'mileage_rate', 'customer_response_note', 'customer_po_number', 'book_hours_max', 'mobile_hours_max',
+    'amount_max', 'repair_item_id', 'unit_cost', 'unit_cost_base', 'markup_percent', 'parts_markup_percent']
+  const shipped = NOT_SHIPPED.filter(k => new RegExp(`\\\\?"${k}\\\\?"\\s*:`).test(pubHtml))
+  record(F, "the approval page's payload carries none of the shop's id, contact, rates, notes or cost keys",
+    pub.ok && shipped.length === 0 && !pubHtml.includes(OWNER) && pubHtml.includes('quote_number'),
+    shipped.length || pubHtml.includes(OWNER)
+      ? `shipped: ${[...shipped, ...(pubHtml.includes(OWNER) ? ['the owner id'] : [])].join(', ')}`
+      : pubHtml.includes('quote_number') ? 'none shipped' : 'no quote payload found in the page at all')
 
   // CASE 2: approving writes status, approved_at, method and PO.
   const PO = 'ZZ-PO-7788'

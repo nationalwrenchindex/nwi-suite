@@ -172,7 +172,7 @@ const API_ALLOWED: Record<string, string[] | 'ALL'> = {
   '/api/hd/work-orders/[id]/convert': 'ALL', '/api/hd/work-orders/[id]/discount': 'ALL', '/api/hd/work-orders/[id]/line-items': 'ALL',
   '/api/hd/work-orders/[id]/photos': 'ALL',
   '/api/hd/quotes': 'ALL', '/api/hd/quotes/[id]': 'ALL', '/api/hd/quotes/[id]/send': 'ALL', '/api/hd/quotes/[id]/work-order': 'ALL',
-  '/api/hd/quotes/public/[token]': 'ALL', '/api/hd/quotes/public/[token]/respond': 'ALL',
+  '/api/hd/quotes/public/[token]/respond': 'ALL',
   '/api/hd/invoices': 'ALL', '/api/hd/invoices/[id]': 'ALL', '/api/hd/invoices/[id]/pdf': 'ALL', '/api/hd/invoices/[id]/send': 'ALL',
   '/api/hd/invoices/[id]/token': 'ALL',
   '/api/hd/labor-suggestions': 'ALL', '/api/hd/late-fee-settings': 'ALL', '/api/hd/expenses': 'ALL',
