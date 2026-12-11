@@ -11,6 +11,7 @@
 // "2020 N/A trailer" to get past the form.
 
 import { useEffect, useState } from 'react'
+import VinDecodeField from '@/components/shared/VinDecodeField'
 
 export interface CustomerLite {
   id:         string
@@ -66,7 +67,7 @@ export default function CustomerUnitPicker({
   const [notice, setNotice] = useState<string | null>(null)
 
   const [creatingVehicle, setCreatingVehicle] = useState(false)
-  const [newVeh, setNewVeh] = useState({ unit_number: '', year: '', make: '', model: '', vin: '' })
+  const [newVeh, setNewVeh] = useState({ unit_number: '', year: '', make: '', model: '', vin: '', engine: '' })
   const [savingVeh, setSavingVeh] = useState(false)
 
   // Free text vs a real vehicles row. Seeded from whichever the record already has
@@ -150,6 +151,7 @@ export default function CustomerUnitPicker({
           make:  newVeh.make.trim(),
           model: newVeh.model.trim(),
           vin:   newVeh.vin.trim() || null,
+          engine: newVeh.engine.trim() || null,
         }),
       })
       const d = await res.json()
@@ -159,7 +161,7 @@ export default function CustomerUnitPicker({
       onVehicleChange(v.id)
       onUnitLabelChange('')
       setCreatingVehicle(false)
-      setNewVeh({ unit_number: '', year: '', make: '', model: '', vin: '' })
+      setNewVeh({ unit_number: '', year: '', make: '', model: '', vin: '', engine: '' })
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Could not add vehicle')
     }
@@ -327,6 +329,13 @@ export default function CustomerUnitPicker({
                 <input className="nwi-input text-sm" placeholder="Unit # (optional) — e.g. 1R"
                   value={newVeh.unit_number}
                   onChange={e => setNewVeh(v => ({ ...v, unit_number: e.target.value }))} />
+                {/* VIN first: Decode fills year / make / model / engine below, all
+                    still editable. Nothing is looked up while typing. */}
+                <VinDecodeField value={newVeh.vin} onChange={vin => setNewVeh(v => ({ ...v, vin }))}
+                  inputClassName="nwi-input text-sm" testId="vehicle-vin" okColor="#4ADE80" errColor="#FBBF24"
+                  buttonClassName="px-3 bg-orange hover:bg-orange-hover text-white text-xs font-semibold rounded-lg"
+                  onDecoded={d => setNewVeh(v => ({ ...v,
+                    year: d.year || v.year, make: d.make || v.make, model: d.model || v.model, engine: d.engine ?? v.engine }))} />
                 <div className="grid grid-cols-3 gap-2">
                   <input className="nwi-input text-sm" placeholder="Year" inputMode="numeric"
                     value={newVeh.year}
@@ -338,9 +347,9 @@ export default function CustomerUnitPicker({
                     value={newVeh.model}
                     onChange={e => setNewVeh(v => ({ ...v, model: e.target.value }))} />
                 </div>
-                <input className="nwi-input text-sm" placeholder="VIN (optional)"
-                  value={newVeh.vin}
-                  onChange={e => setNewVeh(v => ({ ...v, vin: e.target.value }))} />
+                <input className="nwi-input text-sm" placeholder="Engine (optional)"
+                  value={newVeh.engine}
+                  onChange={e => setNewVeh(v => ({ ...v, engine: e.target.value }))} />
                 <div className="flex gap-2">
                   <button type="button" onClick={createVehicle} disabled={savingVeh}
                     className="px-3 py-1.5 bg-orange hover:bg-orange-hover text-white text-xs font-semibold rounded-lg transition-colors disabled:opacity-50">

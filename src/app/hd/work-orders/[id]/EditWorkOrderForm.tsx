@@ -8,6 +8,7 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
+import VinDecodeField from '@/components/shared/VinDecodeField'
 
 const HD_ORANGE = '#E85D24'
 
@@ -156,7 +157,12 @@ export default function EditWorkOrderForm({ workOrder: wo }: { workOrder: Record
             {text('truck_make', 'Truck Make', 'e.g. Freightliner')}
             {text('truck_model', 'Truck Model', 'e.g. Cascadia')}
             {text('truck_year', 'Truck Year', 'e.g. 2020')}
-            {text('vin', 'VIN', '17-digit VIN', true)}
+            {/* The truck's (chassis) VIN - a reefer has none. Decode fills the truck fields. */}
+            <Field label="VIN" wide>
+              <VinDecodeField value={form.vin} onChange={v => setField('vin', v)} disabled={locked} testId="wo-vin"
+                inputStyle={inp} buttonStyle={{ background: HD_ORANGE, color: '#fff', borderRadius: 8, padding: '0 14px', fontSize: 13, fontWeight: 600 }}
+                onDecoded={d => { if (d.year) setField('truck_year', d.year); if (d.make) setField('truck_make', d.make); if (d.model) setField('truck_model', d.model) }} />
+            </Field>
           </div>
         </div>
 

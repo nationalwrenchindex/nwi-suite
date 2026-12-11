@@ -9,6 +9,7 @@ import {
 } from '@/lib/billable-extras'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
+import VinDecodeField from '@/components/shared/VinDecodeField'
 import LaborLineModal from '@/components/hd/LaborLineModal'
 import FeeInput from '@/components/hd/FeeInput'
 import { useTaxSettings } from '@/lib/use-tax-settings'
@@ -1486,8 +1487,12 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
             <Field label="Truck Year">
               <input style={inp} value={form.truck_year} onChange={e => setField('truck_year', e.target.value)} placeholder="e.g. 2020" />
             </Field>
+            {/* The truck's (chassis) VIN - a reefer has none. Decode fills the truck
+                year / make / model above, which stay editable. */}
             <Field label="VIN">
-              <input style={inp} value={form.vin} onChange={e => setField('vin', e.target.value)} placeholder="17-digit VIN" />
+              <VinDecodeField value={form.vin} onChange={v => setField('vin', v)} testId="quote-vin"
+                inputStyle={inp} buttonStyle={{ background: ORANGE, color: '#fff', borderRadius: 8, padding: '0 14px', fontSize: 13, fontWeight: 600 }}
+                onDecoded={d => { if (d.year) setField('truck_year', d.year); if (d.make) setField('truck_make', d.make); if (d.model) setField('truck_model', d.model) }} />
             </Field>
             {/* The truck or trailer's odometer at this service - the warranty record.
                 Optional; carries to the work order and the invoice. */}
