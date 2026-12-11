@@ -4327,6 +4327,25 @@ async function flowLaborCards(): Promise<void> {
   record(F, 'with no limit, the picker gets every row it can see - no silent cap',
     all.length === svcOnly && everything.json.truncated === false, `${all.length} returned, ${svcOnly} in the database`)
 
+  // HD QuickWrench's Suggested Repairs send the tab as equipment_type: that kind's cards
+  // plus untyped ones, never another kind's. Decisive only while the catalog holds reefer
+  // cards (it is mostly reefer) - the detail says how many the unfiltered list had.
+  const reeferInAll = all.filter(i => i.equipment_type === 'reefer').length
+  const truckRes = await api('GET', '/api/hd/repair-items?equipment_type=truck')
+  const truckItems = (truckRes.json.items ?? []) as Array<Record<string, unknown>>
+  const truckOrNone = all.filter(i => i.equipment_type === 'truck' || i.equipment_type == null).length
+  record(F, 'a truck diagnosis is offered truck and untyped cards only - no reefer card',
+    truckRes.status === 200 && reeferInAll > 0 && truckItems.every(i => i.equipment_type === 'truck' || i.equipment_type == null)
+      && truckItems.length === truckOrNone,
+    `-> ${truckRes.status}, ${truckItems.length} returned (${truckOrNone} truck/untyped in all), ` +
+    `${truckItems.filter(i => i.equipment_type === 'reefer').length} reefer; the unfiltered list has ${reeferInAll} reefer`)
+  const reeferRes = await api('GET', '/api/hd/repair-items?equipment_type=reefer')
+  const reeferItems = (reeferRes.json.items ?? []) as Array<Record<string, unknown>>
+  record(F, 'a reefer diagnosis is still offered every reefer card, and untyped ones',
+    reeferRes.status === 200 && reeferItems.length === all.filter(i => i.equipment_type === 'reefer' || i.equipment_type == null).length
+      && reeferItems.every(i => i.equipment_type === 'reefer' || i.equipment_type == null) && reeferInAll > 0,
+    `-> ${reeferRes.status}, ${reeferItems.length} returned`)
+
   // The database refuses an OEM code on a global row (167), checked on this smoke row.
   const glob = await fetch(`${SUPA}/rest/v1/hd_repair_items?id=eq.${sentId}`, {
     method: 'PATCH', headers: SVC_H, body: JSON.stringify({ scope: 'global' }),

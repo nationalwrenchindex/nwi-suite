@@ -43,6 +43,9 @@ export async function POST() {
       refrigeration_service: item.refrigeration_service ?? null,
       refrigeration_hours:   item.refrigeration_hours ?? null,
       notes:                 item.notes ?? null,
+      // HD QuickWrench filters by it; without it a seeded row is untyped and shows on
+      // every tab, reefer work offered for a truck diagnosis.
+      equipment_type:        item.equipment_type,
       is_master:             true,
       user_id:               null,
       // Migration 166: the NWI catalog is global and NWI's. Without these a newly
