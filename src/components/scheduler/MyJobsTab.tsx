@@ -74,6 +74,7 @@ const QUICK_RANGES: { label: string; from: () => string; to: () => string }[] = 
 function JobCard({
   job,
   businessType,
+  workOrdersEnabled = false,
   onStatusChange,
   onCancel,
   onOpenInspection,
@@ -82,6 +83,7 @@ function JobCard({
 }: {
   job: Job
   businessType?: string
+  workOrdersEnabled?: boolean
   onStatusChange:   (id: string, status: JobStatus) => Promise<void>
   onCancel:         (id: string) => Promise<void>
   onOpenInspection: (jobId: string, customerName: string) => void
@@ -500,6 +502,32 @@ function JobCard({
             </div>
           )}
 
+          {/* Start a document from this appointment (lib/booking-carry): the form opens
+              with the customer, their contact details, the vehicle, the service and the
+              customer's own description - nothing typed again. Detailers' quotes keep
+              the server-priced Generate Quote above, which prices from their catalog. */}
+          {job.customer_id && job.status !== 'cancelled' && (
+            <div className="flex flex-wrap items-center gap-2 border-t border-dark-border pt-3" data-testid="booking-to-document">
+              <span className="text-white/40 text-xs">Start from this appointment:</span>
+              {businessType !== 'detailer' && (
+                <a href={`/financials?tab=quotes&fromJob=${job.id}`} data-testid="booking-to-quote"
+                  className="text-xs rounded-lg px-3 py-1.5 font-medium border border-orange/40 text-orange bg-orange/10 hover:bg-orange/20">
+                  Quote
+                </a>
+              )}
+              {workOrdersEnabled && (
+                <a href={`/work-orders/new?fromJob=${job.id}`} data-testid="booking-to-work-order"
+                  className="text-xs rounded-lg px-3 py-1.5 font-medium border border-orange/40 text-orange bg-orange/10 hover:bg-orange/20">
+                  Work order
+                </a>
+              )}
+              <a href={`/financials?tab=invoices&fromJob=${job.id}`} data-testid="booking-to-invoice"
+                className="text-xs rounded-lg px-3 py-1.5 font-medium border border-orange/40 text-orange bg-orange/10 hover:bg-orange/20">
+                Invoice
+              </a>
+            </div>
+          )}
+
           {quoteError && (
             <div className="text-xs px-3 py-2 rounded-lg border bg-danger/10 border-danger/30 text-danger">
               {quoteError}
@@ -589,11 +617,13 @@ function JobCard({
 export default function MyJobsTab({
   onBookJob,
   businessType,
+  workOrdersEnabled = false,
   lunchActive  = false,
   lunchVersion = 0,
 }: {
   onBookJob:     () => void
   businessType?: string
+  workOrdersEnabled?: boolean
   lunchActive?:  boolean
   lunchVersion?: number
 }) {
@@ -869,6 +899,7 @@ export default function MyJobsTab({
               key={job.id}
               job={job}
               businessType={businessType}
+              workOrdersEnabled={workOrdersEnabled}
               onStatusChange={handleStatusChange}
               onCancel={handleCancel}
               onOpenInspection={handleOpenInspection}

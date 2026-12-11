@@ -46,7 +46,10 @@ export default function WorkOrderForm({
   defaults,
   photos = [],
   ownsPricing = true,
+  seed,
 }: {
+  /** A NEW work order opened from a booking (lib/booking-carry): starting values only. */
+  seed?: { customerId: string | null; vehicleId: string | null; jobDescription: string; originLabel: string }
   workOrder?: WorkOrder
   defaults:   { labor_rate: number; markup_percent: number; tax_percent: number }
   photos?:    PhotoWithUrl[]
@@ -61,10 +64,10 @@ export default function WorkOrderForm({
   // Once billed, the work order is the customer's record of what they agreed to.
   const isLocked = !!workOrder?.converted_invoice_id
 
-  const [customerId, setCustomerId] = useState<string | null>(workOrder?.customer_id ?? null)
-  const [vehicleId,  setVehicleId]  = useState<string | null>(workOrder?.vehicle_id  ?? null)
+  const [customerId, setCustomerId] = useState<string | null>(workOrder?.customer_id ?? seed?.customerId ?? null)
+  const [vehicleId,  setVehicleId]  = useState<string | null>(workOrder?.vehicle_id  ?? seed?.vehicleId  ?? null)
   const [unitLabel,  setUnitLabel]  = useState(workOrder?.unit_label ?? '')
-  const [jobDesc,    setJobDesc]    = useState(workOrder?.job_description ?? '')
+  const [jobDesc,    setJobDesc]    = useState(workOrder?.job_description ?? seed?.jobDescription ?? '')
   const [poNumber,   setPoNumber]   = useState(workOrder?.po_number ?? '')
   const [techNotes,  setTechNotes]  = useState(workOrder?.tech_notes ?? '')
   // The odometer at this service (migration 184): this work order's own reading, or

@@ -19,6 +19,8 @@ export type QuoteSeedSource =
   | 'inspection_item'
   /** A work order that needs quoting before the work is authorised. */
   | 'work_order'
+  /** A booking / scheduled appointment (jobs row) - lib/booking-carry. */
+  | 'booking'
 
 export interface QuoteSeedLine {
   description: string
@@ -47,6 +49,9 @@ export interface QuoteSeed {
   /** The source record's id, for tracing back. Not a foreign key — quotes has no
    *  column for it yet, so this only reaches the notes today. */
   originId?:    string | null
+
+  /** The appointment (jobs.id) it came from - stored as quotes.job_id. */
+  jobId?:      string | null
 
   customerId?: string | null
   vehicleId?:  string | null

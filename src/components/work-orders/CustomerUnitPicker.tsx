@@ -92,6 +92,22 @@ export default function CustomerUnitPicker({
     return () => { cancelled = true; clearTimeout(t) }
   }, [search])
 
+  // A customer handed in (an existing document, or one opened from a booking) who is
+  // not among the 25 listed would sit selected but invisible. Fetched by id once.
+  useEffect(() => {
+    if (!customerId || loading || customers.some(c => c.id === customerId)) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const res = await fetch(`/api/customers/${customerId}`)
+        const d   = await res.json()
+        const c   = d.customer as CustomerLite | undefined
+        if (!cancelled && res.ok && c?.id) setCustomers(prev => prev.some(x => x.id === c.id) ? prev : [c, ...prev])
+      } catch { /* the id is still sent; only the name is not shown */ }
+    })()
+    return () => { cancelled = true }
+  }, [customerId, customers, loading])
+
   useEffect(() => {
     if (!customerId) { setVehicles([]); return }
     let cancelled = false

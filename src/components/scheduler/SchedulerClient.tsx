@@ -56,7 +56,7 @@ const TABS: { id: Tab; label: string; icon: React.ReactNode }[] = [
   },
 ]
 
-export default function SchedulerClient({ businessType }: { businessType?: string }) {
+export default function SchedulerClient({ businessType, workOrdersEnabled = false }: { businessType?: string; workOrdersEnabled?: boolean }) {
   const [activeTab,      setActiveTab]      = useState<Tab>('calendar')
   const [lunchActive,    setLunchActive]    = useState(false)
   const [lunchStartedAt, setLunchStartedAt] = useState<number | null>(null)
@@ -134,6 +134,7 @@ export default function SchedulerClient({ businessType }: { businessType?: strin
         <MyJobsTab
           onBookJob={goToBook}
           businessType={businessType}
+          workOrdersEnabled={workOrdersEnabled}
           lunchActive={lunchActive}
           lunchVersion={lunchVersion}
         />

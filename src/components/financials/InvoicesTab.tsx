@@ -139,7 +139,7 @@ const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
-export default function InvoicesTab() {
+export default function InvoicesTab({ fromJobId }: { fromJobId?: string } = {}) {
   const router = useRouter()
   const [invoices,             setInvoices]             = useState<Invoice[]>([])
   const [loading,              setLoading]              = useState(true)
@@ -199,6 +199,32 @@ export default function InvoicesTab() {
     terms:           'Payment due upon receipt.',
     status:          'draft' as InvoiceStatus,
   }))
+
+  // ── Opened from a booking (?fromJob=, lib/booking-carry) ──
+  // The customer, their contact details, the vehicle and the booking's description
+  // start the form; the tech edits anything and saves. job_id records where it came from.
+  const [fromJob,      setFromJob]      = useState<string | null>(null)
+  const [fromJobError, setFromJobError] = useState<string | null>(null)
+  useEffect(() => {
+    if (!fromJobId) return
+    let live = true
+    fetch(`/api/jobs/${fromJobId}/carry`).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!live) return
+      if (!ok || !j.carry) { setFromJobError(j.error ?? 'Could not read the appointment.'); return }
+      setForm(p => ({
+        ...p,
+        customer_id:    j.carry.customerId ?? '',
+        customer_name:  j.carry.customerName ?? '',
+        customer_phone: j.carry.phone ?? '',
+        customer_email: j.carry.email ?? '',
+        vehicle_id:     j.carry.vehicleId ?? '',
+        notes:          [`From: ${j.origin}`, j.text].filter(Boolean).join('\n'),
+      }))
+      setFromJob(j.carry.jobId)
+      setShowForm(true)
+    }).catch(() => { if (live) setFromJobError('Could not read the appointment.') })
+    return () => { live = false }
+  }, [fromJobId])
 
   // ── Lines: the shared editor ──
   // Labour and parts lines in the same editor the quote and the work order use, each
@@ -321,6 +347,7 @@ export default function InvoicesTab() {
           status:          form.status,
           notes:           form.notes || null,
           terms:           form.terms || null,
+          ...(fromJob ? { job_id: fromJob } : {}),
           ...(call && call.fee > 0 ? serviceCallColumns(call.fee, call.tax) : {}),
         }),
       })
@@ -328,6 +355,7 @@ export default function InvoicesTab() {
       if (!res.ok) throw new Error(json.error ?? 'Failed to create invoice')
       setInvoices(prev => [json.invoice, ...prev])
       setShowForm(false)
+      setFromJob(null)
       setForm({
         invoice_number:  genInvoiceNumber(),
     po_number:       '',
@@ -689,7 +717,7 @@ export default function InvoicesTab() {
                 className="px-6 py-2.5 bg-orange hover:bg-orange-hover disabled:opacity-50 text-white font-condensed font-bold text-sm tracking-wide rounded-lg transition-colors">
                 {submitting ? 'Creating…' : 'Create Invoice'}
               </button>
-              <button type="button" onClick={() => setShowForm(false)}
+              <button type="button" onClick={() => { setShowForm(false); setFromJob(null) }}
                 className="px-6 py-2.5 border border-dark-border hover:border-white/20 text-white/50 hover:text-white text-sm rounded-lg transition-colors">
                 Cancel
               </button>
@@ -699,6 +727,7 @@ export default function InvoicesTab() {
       )}
 
       {error && <div className="alert-error">{error}</div>}
+      {fromJobError && <div className="alert-error" data-testid="booking-carry-error">{fromJobError}</div>}
 
       {/* ── Invoice list ── */}
       {loading ? (
