@@ -78,6 +78,8 @@ export default function FinancialsClient({ businessType, workOrdersEnabled = fal
   const searchParams = useSearchParams()
   const tabParam     = searchParams.get('tab') as Tab | null
   const quoteParam   = searchParams.get('quote') ?? undefined
+  // A booking opened as a document (scheduler): lib/booking-carry fills the new form.
+  const fromJobParam = searchParams.get('fromJob') ?? undefined
 
   const [activeTab, setActiveTab] = useState<Tab>(() => {
     if (tabParam && TABS.some(t => t.id === tabParam)) return tabParam
@@ -113,9 +115,9 @@ export default function FinancialsClient({ businessType, workOrdersEnabled = fal
         ))}
       </div>
 
-      {activeTab === 'quotes'   && <QuotesTab initialQuoteId={quoteParam} isDetailer={businessType === 'detailer'} workOrdersEnabled={workOrdersEnabled} />}
+      {activeTab === 'quotes'   && <QuotesTab initialQuoteId={quoteParam} isDetailer={businessType === 'detailer'} workOrdersEnabled={workOrdersEnabled} fromJobId={fromJobParam} />}
       {activeTab === 'overview' && <OverviewTab businessType={businessType} />}
-      {activeTab === 'invoices' && <InvoicesTab />}
+      {activeTab === 'invoices' && <InvoicesTab fromJobId={fromJobParam} />}
       {activeTab === 'expenses' && <ExpensesTab businessType={businessType} />}
       {activeTab === 'labor'    && <LaborWatchTab />}
       {activeTab === 'tax'      && <TaxSummaryTab />}

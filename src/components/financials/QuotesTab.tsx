@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback, useRef } from 'react'
+import type { QuoteSeed } from '@/types/quote-seed'
 import { useExtrasSettingsState } from '@/lib/use-extras-settings'
 import {
   computeExtras, extrasColumns, extrasDisplayRows, extrasDelta, extrasAgree, extrasFromDocument,
@@ -2333,7 +2334,7 @@ function QuoteDetailModal({
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
-export default function QuotesTab({ initialQuoteId, isDetailer = false, workOrdersEnabled = false }: { initialQuoteId?: string; isDetailer?: boolean; workOrdersEnabled?: boolean }) {
+export default function QuotesTab({ initialQuoteId, isDetailer = false, workOrdersEnabled = false, fromJobId }: { initialQuoteId?: string; isDetailer?: boolean; workOrdersEnabled?: boolean; fromJobId?: string }) {
   const [quotes,       setQuotes]       = useState<Quote[]>([])
   const [loading,      setLoading]      = useState(true)
   const [error,        setError]        = useState<string | null>(null)
@@ -2343,6 +2344,23 @@ export default function QuotesTab({ initialQuoteId, isDetailer = false, workOrde
   const [selected,     setSelected]     = useState<Quote | null>(null)
   const [modalKey,     setModalKey]     = useState(0)
   const [showForm,     setShowForm]     = useState(false)
+  // Opened from a booking (?fromJob=): the form starts with what the booking carried.
+  const [seed,         setSeed]         = useState<QuoteSeed | undefined>(undefined)
+  const [seedError,    setSeedError]    = useState<string | null>(null)
+  useEffect(() => {
+    if (!fromJobId || isDetailer) return
+    let live = true
+    fetch(`/api/jobs/${fromJobId}/carry`).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!live) return
+      if (!ok || !j.carry) { setSeedError(j.error ?? 'Could not read the appointment.'); return }
+      setSeed({
+        source: 'booking', jobId: j.carry.jobId, originLabel: j.origin,
+        customerId: j.carry.customerId, vehicleId: j.carry.vehicleId, notes: j.text,
+      })
+      setShowForm(true)
+    }).catch(() => { if (live) setSeedError('Could not read the appointment.') })
+    return () => { live = false }
+  }, [fromJobId, isDetailer])
 
   // The shop's pricing defaults, for a from-scratch quote, through lib/document-defaults -
   // the one place every LD surface reads them. An unset rate reads 0, never an invented
@@ -2421,10 +2439,15 @@ export default function QuotesTab({ initialQuoteId, isDetailer = false, workOrde
     <div className="space-y-4">
       {/* The create panel sits above the list, matching InvoicesTab, so both money
           tabs behave the same way. */}
+      {seedError && (
+        <p className="text-amber-400 text-sm" data-testid="booking-carry-error">{seedError}</p>
+      )}
       {showForm && !isDetailer && (
         <NewQuoteForm
+          key={seed?.jobId ?? 'blank'}
+          seed={seed}
           defaults={quoteDefaults}
-          onCancel={() => setShowForm(false)}
+          onCancel={() => { setShowForm(false); setSeed(undefined) }}
           onCreated={(q: { id: string; quote_number: string }) => {
             setShowForm(false)
             // Straight into the editor for the quote just created, the same landing

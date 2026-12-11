@@ -4,10 +4,11 @@ import { createClient } from '@/lib/supabase/server'
 import AppNav from '@/components/layout/AppNav'
 import WorkOrderForm from '@/components/work-orders/WorkOrderForm'
 import { loadDocumentDefaults } from '@/lib/document-defaults.server'
+import { bookingCarryText, bookingOriginLabel, readBookingCarry } from '@/lib/booking-carry'
 
 export const metadata = { title: 'New Work Order — National Wrench Index Suite™' }
 
-export default async function NewWorkOrderPage() {
+export default async function NewWorkOrderPage({ searchParams }: { searchParams: Promise<{ fromJob?: string }> }) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
 
@@ -25,6 +26,10 @@ export default async function NewWorkOrderPage() {
   if (!profile?.business_name) redirect('/onboarding')
   if (profile.work_orders_enabled !== true) redirect('/dashboard')
   const docDefaults = await loadDocumentDefaults(supabase, user.id)
+  // Opened from a booking (scheduler): customer, vehicle and the booking's description
+  // start the form. Only the shop's own job is read; any other id opens a blank form.
+  const { fromJob } = await searchParams
+  const carry = fromJob ? await readBookingCarry(supabase, user.id, fromJob) : null
 
   return (
     <div className="min-h-dvh bg-dark flex flex-col">
@@ -43,7 +48,17 @@ export default async function NewWorkOrderPage() {
           </h1>
         </div>
 
+        {fromJob && !carry && (
+          <p className="text-amber-400 text-sm mb-4" data-testid="booking-carry-error">That appointment could not be read - this is a blank work order.</p>
+        )}
+        {carry && (
+          <p className="text-white/40 text-xs mb-4" data-testid="booking-carry-origin">From {bookingOriginLabel(carry)}</p>
+        )}
         <WorkOrderForm
+          seed={carry ? {
+            customerId: carry.customerId, vehicleId: carry.vehicleId,
+            jobDescription: bookingCarryText(carry), originLabel: bookingOriginLabel(carry),
+          } : undefined}
           defaults={{
             // lib/document-defaults: the one read every LD surface makes. An unset
             // rate is 0, never an invented 125 / 20 / 8.5.
