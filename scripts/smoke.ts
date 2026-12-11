@@ -1376,6 +1376,24 @@ async function hwDoors(F: string, profile: Record<string, unknown>, surface: '/h
   const wInvId = String((inv.json.invoice as Record<string, unknown> | undefined)?.id ?? '')
   if (wInvId) created.hdInvoices.add(wInvId)
   if (!record(F, 'the work order converts to an invoice', (inv.status === 201 || inv.status === 200) && !!wInvId, `-> ${built.status}/${inv.status} ${String(inv.json.error ?? built.json.error ?? '')}`)) return
+
+  // THE INVOICE READS ITS WORK ORDER'S QUICKWRENCH SNAPSHOTS (shop only). Saved through
+  // the product's own route onto this work order; the row goes with the work order in
+  // cleanup (196: ON DELETE CASCADE). The shop's invoice page must render it; the PDF the
+  // customer is sent must not carry it.
+  const SNAP_MODEL = `${MARK} snap model`
+  const snap = await api('POST', '/api/hd/diagnostic-snapshots', {
+    tool: 'reefer', work_order_id: woId, manufacturer: 'Thermo King', model: SNAP_MODEL,
+    analysis: `ALARM MEANING:\n${MARK} snapshot analysis\n\nCOMMON FIX:\n${MARK} replace the sensor.`,
+  })
+  const invPage = await page(`${surface}/invoices/${wInvId}`)
+  const invPdf = await page(`/api/hd/invoices/${wInvId}/pdf`)
+  record(F, `the invoice shows its work order's saved QuickWrench result, shop only (${surface})`,
+    (snap.status === 200 || snap.status === 201) && !!invPage && invPage.html.includes('data-testid="diagnostic-reference"') && invPage.html.includes(SNAP_MODEL)
+      && !!invPdf && !invPdf.html.includes(SNAP_MODEL) && !invPdf.html.includes(`${MARK} snapshot analysis`),
+    `save -> ${snap.status} ${String(snap.json.error ?? '')}; page ${invPage ? (invPage.html.includes(SNAP_MODEL) ? 'shows it' : 'does NOT show it') : 'did not load'}; ` +
+    `PDF ${invPdf ? (invPdf.html.includes(SNAP_MODEL) ? 'CARRIES IT' : 'clean') : 'did not load'}`)
+
   const wInv = (await rest<Record<string, unknown>>(`hd_invoices?id=eq.${wInvId}&select=*`))[0] ?? {}
   record(F, 'drive time and mileage reach the invoice', Number(wInv.travel_hours) === HW_JOB.travelHours && Number(wInv.mileage_miles) === HW_JOB.miles &&
     r2(Number(wInv.travel_amount)) === r2(Number(q.travel_amount)) && r2(Number(wInv.mileage_amount)) === r2(Number(q.mileage_amount)),

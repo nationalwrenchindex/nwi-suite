@@ -17,7 +17,9 @@ import { shopTimeZone, fmtShopDate } from '@/lib/shop-time'
 import { extrasDisplayRows, extrasFromDocument } from '@/lib/billable-extras'
 import { parseBreakdown, taxDisplayRows } from '@/lib/tax'
 import { discountPrintLabel, parseDiscount } from '@/lib/document-discount'
-import { invoiceJobGroups } from '@/lib/hd/work-order-jobs'
+import { invoiceJobGroups, jobLabel } from '@/lib/hd/work-order-jobs'
+import { loadSnapshots } from '@/lib/hd/diagnostic-snapshots'
+import DiagnosticReference from '@/components/hd/DiagnosticReference'
 import { addressLine } from '@/lib/hd/address-print'
 import { Fragment } from 'react'
 import { isInvoiceLocked, holdsOlderCopy, lastSentAt, isDeletableDraft, canCustomerReturn } from '@/lib/hd/invoice-lock'
@@ -99,6 +101,26 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
   const pmChecklists = await findInvoicePMChecklists(
     supabase, user.id, id, (inv.work_order_id as string | null) ?? null,
   )
+
+  // The QuickWrench results saved on the work order this invoice bills (migration 196),
+  // read through work_order_id the same way the PM checklists above are - nothing is
+  // copied onto the invoice, so it shows what the work order holds now. SHOP ONLY:
+  // DiagnosticReference is print-hidden and this page is the shop's own; the customer's
+  // pay page, the PDF, invoice-print and the fleet view never read snapshots
+  // (scripts/verify-diagnostic-snapshots.ts guards those files). A standalone invoice,
+  // or one billed straight from a quote, has no work order and shows none.
+  const woId = (inv.work_order_id as string | null) ?? null
+  const diagnosticSnapshots = woId ? await loadSnapshots(supabase, { workOrderId: woId }) : []
+  const diagnosticJobLabels: Record<number, string> = {}
+  if (woId && diagnosticSnapshots.some(s => s.job_number != null)) {
+    const { data: jobs } = await supabase
+      .from('hd_work_order_jobs')
+      .select('job_number, description')
+      .eq('work_order_id', woId)
+    for (const j of jobs ?? []) {
+      diagnosticJobLabels[Number(j.job_number)] = jobLabel({ job_number: Number(j.job_number), description: j.description as string | null })
+    }
+  }
 
   // PARTS RETURNED TO STOCK (migration 189), read off the ledger - the invoice row is
   // never written by a return, so this is the only place it shows. Read through RLS:
@@ -256,6 +278,9 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
         {canCustomerReturn(invRecord) && (
           <ReturnPartsPanel invoiceId={inv.id} invoiceNumber={inv.invoice_number} />
         )}
+
+        {/* The work order's saved QuickWrench results - shop only, hidden when printed. */}
+        <DiagnosticReference snapshots={diagnosticSnapshots} variant="paper" jobLabels={diagnosticJobLabels} />
 
         {/* CHANGED AFTER SENDING. The invoice was edited or refreshed after the customer
             last received it (migration 188's stamp), so the copy they hold - and the
