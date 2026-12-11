@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { customerExemptionForWrite, isMissing198Column, MIGRATION_198_MESSAGE } from '@/lib/tax-exemption'
 
 type RouteContext = { params: Promise<{ id: string }> }
 
@@ -71,6 +72,13 @@ export async function PUT(request: NextRequest, { params }: RouteContext) {
   if (Object.keys(updateData).length === 0)
     return NextResponse.json({ error: 'No updatable fields provided' }, { status: 400 })
 
+  // TAX EXEMPTION (migration 198): parts and labor separately, and never without the
+  // certificate number. Only when the form sent the keys; normalised, never passed raw.
+  const exempt = customerExemptionForWrite(updateData)
+  if ('error' in exempt) return NextResponse.json({ error: exempt.error }, { status: 422 })
+  delete updateData.tax_exempt_parts; delete updateData.tax_exempt_labor; delete updateData.tax_exempt_certificate
+  Object.assign(updateData, exempt.update)
+
   const { data, error } = await supabase
     .from('customers')
     .update(updateData)
@@ -79,6 +87,10 @@ export async function PUT(request: NextRequest, { params }: RouteContext) {
     .select('*')
     .single()
 
+  // Before 198 is applied: setting an exemption is refused readably, never dropped.
+  if (error && isMissing198Column(error)) {
+    return NextResponse.json({ error: MIGRATION_198_MESSAGE }, { status: 409 })
+  }
   if (error) {
     console.error('[PUT /api/customers/[id]]', error)
     return NextResponse.json({ error: error.message }, { status: 500 })

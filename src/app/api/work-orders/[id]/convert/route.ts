@@ -25,6 +25,7 @@ import {
 import { serviceCallBuckets, serviceCallColumns, serviceCallOf, writeToleratingServiceCall } from '@/lib/service-call'
 import { odometerCarry } from '@/lib/odometer'
 import { returnRefusal } from '@/lib/invoice-work-order-hold'
+import { exemptSettings, isMissing198Column, MIGRATION_198_MESSAGE, parseExemption } from '@/lib/tax-exemption'
 
 export const dynamic = 'force-dynamic'
 
@@ -71,11 +72,15 @@ export async function POST(
   // bucket, when it recorded one; today's settings only fill what it never recorded
   // (lib/tax documentTaxSettings). This read today's settings outright, so a rate
   // change between authorization and billing re-taxed work the customer had approved.
-  const taxSettings = documentTaxSettings(
+  const recordedTaxSettings = documentTaxSettings(
     (wo as { tax_breakdown?: unknown }).tax_breakdown,
     taxSettingsFrom(shopProfile),
     Number(wo.tax_percent ?? 0),
   ) ?? taxSettingsFrom(shopProfile)
+  // THE TAX EXEMPTION (migration 198): an exempt bucket is billed untaxed even where the
+  // work order recorded no split. It is also carried onto the invoice, certificate and all.
+  const woExemption = parseExemption((wo as { tax_exemption?: unknown }).tax_exemption)
+  const taxSettings = exemptSettings(recordedTaxSettings, woExemption, null, taxSettingsFrom(shopProfile)) ?? recordedTaxSettings
 
   // Billing an unfinished job is almost always a misclick, and the customer gets a
   // bill for work still on the lift.
@@ -353,6 +358,7 @@ export async function POST(
     // needs, and without it nothing can get from a bill back to the segments that
     // priced it. Tolerated by writeToleratingMigration142 until 146 is applied.
     source_work_order_id: wo.id,
+    ...(woExemption ? { tax_exemption: woExemption } : {}),
     // The job description is what the customer authorised; the tech notes are
     // internal and deliberately not carried onto a document the customer reads.
     // The job description is what the customer authorised; the tech notes are
@@ -440,6 +446,8 @@ export async function POST(
         // old invoice's would survive beside a total that excludes it. Cleared only where
         // the invoice holds one, so a database without 165 / 180 is never asked to.
         if (!discounted && held.discount != null) refill.discount = null
+        // Same for the tax exemption (198): lifted on the work order, lifted here.
+        if (!woExemption && held.tax_exemption != null) refill.tax_exemption = null
         if (parentCall.fee <= 0 && Number(held.service_call_fee ?? 0) > 0) {
           Object.assign(refill, serviceCallColumns(0, parentCall.tax))
         }
@@ -459,6 +467,9 @@ export async function POST(
 
   if (insertErr && isMissing165Column(insertErr)) {
     return NextResponse.json({ error: MIGRATION_165_MESSAGE }, { status: 409 })
+  }
+  if (insertErr && isMissing198Column(insertErr)) {
+    return NextResponse.json({ error: MIGRATION_198_MESSAGE }, { status: 409 })
   }
   if (insertErr || !invoice) {
     console.error('[POST /api/work-orders/[id]/convert] insert invoice', insertErr)

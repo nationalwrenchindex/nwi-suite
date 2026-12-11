@@ -14,6 +14,7 @@
 //               recorded stays off, even if the shop bills it today
 // A NEW document is priced under the shop's current settings, which it then stores.
 
+import { parseExemption, type TaxExemption } from '@/lib/tax-exemption'
 import {
   computeTotals, lineMoneyColumns, round2, isUntouched, type EditItem,
 } from '@/components/shared/line-items'
@@ -56,6 +57,12 @@ export interface DocumentMoneyInput {
    * has changed, its own figures are returned untouched - see `unchanged`.
    */
   stored?:     Record<string, unknown> | null
+  /**
+   * The tax exemption the document is priced under now (migration 198). Only consulted
+   * by `unchanged`: the exemption itself is applied to `taxSettings` by the caller
+   * (lib/tax-exemption exemptSettings). Omitted = not compared, exactly as before.
+   */
+  exemption?:  TaxExemption | null
 }
 
 /** The same discount: type, value, scope and reason - or both none. */
@@ -110,7 +117,15 @@ export function unchanged(input: DocumentMoneyInput): boolean {
     sameNum(s.travel_hours, input.extras.travelHours) &&
     sameNum(s.mileage_miles, input.extras.mileageMiles) &&
     sameDiscount(normalizeDiscount(input.discount ?? null), parseDiscount(s.discount)) &&
-    sameServiceCall(input.serviceCall, s)
+    sameServiceCall(input.serviceCall, s) &&
+    // An exemption set or lifted changes the tax even when nothing else moved.
+    (!('exemption' in input) || sameExemption(input.exemption ?? null, parseExemption(s.tax_exemption)))
+}
+
+/** The same buckets exempt under the same certificate, or both none. */
+function sameExemption(a: TaxExemption | null, b: TaxExemption | null): boolean {
+  if (!a || !b) return !a && !b
+  return a.parts === b.parts && a.labor === b.labor && a.certificate === b.certificate
 }
 
 export interface DocumentMoney {

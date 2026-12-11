@@ -1,5 +1,6 @@
 'use client'
 
+import { exemptSettings, exemptionPrintLine, parseExemption } from '@/lib/tax-exemption'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useTaxSettings } from '@/lib/use-tax-settings'
 import { computeTax, parseBreakdown, taxDisplayRows, mergeBreakdowns, breakdownTaxTotal } from '@/lib/tax'
@@ -623,7 +624,13 @@ export default function InvoiceInProgressClient({
 
   // ── Derived values ─────────────────────────────────────────────────────────
 
-  const taxSettings = useTaxSettings()
+  // THE TAX EXEMPTION (migration 198), carried from the quote or work order with its
+  // certificate. Read-only here: the approved buckets already carry it, and anything
+  // added on this screen is priced under it too. Changing it means changing the quote
+  // or work order, because the carried tax is never recomputed on the invoice.
+  const shopTaxSettings  = useTaxSettings()
+  const invoiceExemption = parseExemption((invoice as unknown as { tax_exemption?: unknown }).tax_exemption)
+  const taxSettings      = exemptSettings(shopTaxSettings, invoiceExemption, null, shopTaxSettings)
   const sq          = invoice.source_quote
   // The invoice's own column first (migration 142). A work-order invoice has no
   // source quote, so this read 0 and the Original Estimate showed parts at cost.
@@ -1194,6 +1201,12 @@ export default function InvoiceInProgressClient({
               {sq.quote_number}
             </button>
           </span>
+        </div>
+      )}
+
+      {invoiceExemption && (
+        <div data-testid="invoice-tax-exempt" className="px-4 py-3 rounded-xl border border-blue/30 bg-blue/10 text-blue-light text-sm">
+          {exemptionPrintLine(invoiceExemption)}
         </div>
       )}
 

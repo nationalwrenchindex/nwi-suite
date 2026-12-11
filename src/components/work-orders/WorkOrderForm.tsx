@@ -7,7 +7,7 @@
 // Money maths comes from components/shared/line-items, the same module the quote
 // editor uses, so a work order and the quote it came from agree to the cent.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTaxSettings } from '@/lib/use-tax-settings'
 import { useExtrasSettingsState } from '@/lib/use-extras-settings'
 import { documentTaxSettings } from '@/lib/tax'
@@ -36,6 +36,10 @@ import DocumentTotals from '@/components/shared/DocumentTotals'
 import OdometerField from '@/components/shared/OdometerField'
 import { hasOdometerColumn, odometerBody, odometerText } from '@/lib/odometer'
 import { saveThen } from '@/lib/save-before-acting'
+import { customerExemption, exemptSettings, parseExemption } from '@/lib/tax-exemption'
+import TaxExemptionField, {
+  draftFromExemption, exemptionDraftError, exemptionFromDraft, type ExemptionDraft,
+} from '@/components/shared/TaxExemptionField'
 
 export default function WorkOrderForm({
   workOrder,
@@ -106,6 +110,29 @@ export default function WorkOrderForm({
   const [taxPct,     setTaxPct]     = useState(isNew ? 0 : (workOrder?.tax_percent ?? defaults.tax_percent))
   const taxSettings = useTaxSettings()
 
+  // ── Tax exemption (migration 198, lib/tax-exemption) ──
+  // This work order's own record, or for a new one the customer's default once the
+  // customer is picked. Changing it here is this work order only. Offered only where the
+  // column exists (a new record, or a stored row that carries it), so nothing is sent to
+  // a database without 198.
+  const recordedExemption = parseExemption(woRow?.tax_exemption)
+  const exemptionColumn   = isNew || (!!woRow && 'tax_exemption' in woRow)
+  const [exDraft, setExDraft] = useState<ExemptionDraft>(() => draftFromExemption(recordedExemption))
+  const initialCustomer = useRef(workOrder?.customer_id ?? null)
+  useEffect(() => {
+    // The customer's default lands when the customer is picked or CHANGED - never on
+    // opening an existing work order, whose own record is what it bills.
+    if (!exemptionColumn || !customerId || customerId === initialCustomer.current) return
+    initialCustomer.current = customerId
+    let live = true
+    fetch(`/api/customers/${customerId}`)
+      .then(r => r.json())
+      .then(j => { if (live) setExDraft(draftFromExemption(customerExemption(j?.customer))) })
+      .catch(() => {})
+    return () => { live = false }
+  }, [customerId, exemptionColumn])
+  const exemption = exemptionFromDraft(exDraft)
+
   // ── Billable extras ──
   // The inputs come off the work order, never recomputed from today's Settings —
   // the stored amount is what the customer was told.
@@ -168,9 +195,15 @@ export default function WorkOrderForm({
   // own bucket. An existing work order is re-totalled under the tax it RECORDED.
   const docMoney = documentMoney({
     items, markupPct, laborRate, laborHours, taxPct,
-    taxSettings: recordedTerms
-      ? documentTaxSettings((workOrder as { tax_breakdown?: unknown }).tax_breakdown, taxSettings, taxPct)
-      : taxSettings,
+    // The exemption is applied per bucket on top of the terms this work order is priced
+    // under; a lifted one goes back to the shop's setting (lib/tax-exemption).
+    taxSettings: exemptSettings(
+      recordedTerms
+        ? documentTaxSettings((workOrder as { tax_breakdown?: unknown }).tax_breakdown, taxSettings, taxPct)
+        : taxSettings,
+      exemption, recordedExemption, taxSettings,
+    ),
+    exemption,
     extrasSettings: extras,
     extras: recordedTerms
       ? { ...docExtras.input, travelHours, mileageMiles }
@@ -219,6 +252,7 @@ export default function WorkOrderForm({
     return {
       ...withMode,
       ...docMoney.columns,
+      ...(exemptionColumn ? { tax_exemption: exemption } : {}),
     }
   }
 
@@ -243,6 +277,7 @@ export default function WorkOrderForm({
     if (!customerId)                   { setErr('Pick or create a customer.'); return false }
     if (!vehicleId && !unitLabel.trim()) { setErr('Pick a vehicle or describe the unit.'); return false }
     if (!jobDesc.trim())                { setErr('A job description is required.'); return false }
+    if (owns && exemptionDraftError(exDraft)) { setErr(exemptionDraftError(exDraft)); return false }
     if (isNew && !mode)                 { setErr('Choose how this job is priced first.'); return false }
     // A work order records its extras when it is written, and the server sync now bills
     // exactly what it recorded (lib/segments/parent-extras). Saving before the shop's
@@ -513,6 +548,9 @@ export default function WorkOrderForm({
         </div>
 
         <div className="pt-2 border-t border-white/10 space-y-2">
+          {exemptionColumn && (
+            <TaxExemptionField value={exDraft} onChange={setExDraft} disabled={isLocked} testId="wo-tax-exemption" />
+          )}
           <DiscountEditor value={discountDraft} onChange={setDiscountDraft} disabled={isLocked}
             applied={docMoney.discount} error={docMoney.discountError} />
           {/* lib/document-money's answer in the shared rows (lib/document-totals): the same

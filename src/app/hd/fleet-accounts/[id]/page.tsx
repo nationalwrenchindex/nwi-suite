@@ -6,6 +6,9 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { checkHDStarterAccess, reeferStandaloneCan } from '@/lib/hd-access'
 import { textTone, tint } from '@/lib/hd/text-tone'
 import FleetManagerAccess from './FleetManagerAccess'
+import {
+  CUSTOMER_EXEMPTION_SELECT, customerExemption, customerExemptionForWrite, exemptionPrintLine, isMissing198Column,
+} from '@/lib/tax-exemption'
 
 export const metadata = { title: 'Fleet Account — NWI HD Suite' }
 
@@ -68,6 +71,10 @@ export default async function FleetAccountDetailPage({
   const editMode = sp.edit === '1'
   const savedMsg = sp.saved === '1'
   const saveError = sp.error === '1'
+  // Tax exemption (migration 198): 'tax' = exempt with no certificate, '198' = not applied.
+  const taxError  = sp.error === 'tax' ? 'A tax-exempt account needs the exemption certificate number. Nothing was saved.'
+                  : sp.error === '198' ? 'Tax exemption cannot be saved yet: migration 198 has not been applied. Nothing was saved.'
+                  : null
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/hd/login')
@@ -85,7 +92,15 @@ export default async function FleetAccountDetailPage({
     const fleetName = (formData.get('fleet_name') as string ?? '').trim()
     if (!fleetName) { redirect(`/hd/fleet-accounts/${id}?edit=1&error=1`); return }
 
+    // TAX EXEMPTION (migration 198), parts and labor separately, certificate required.
+    const exempt = customerExemptionForWrite({
+      tax_exempt_parts:       formData.get('tax_exempt_parts') === 'on',
+      tax_exempt_labor:       formData.get('tax_exempt_labor') === 'on',
+      tax_exempt_certificate: formData.get('tax_exempt_certificate') ?? '',
+    })
+    if ('error' in exempt) { redirect(`/hd/fleet-accounts/${id}?edit=1&error=tax`); return }
     const { error } = await supabase.from('hd_fleet_accounts').update({
+      ...exempt.update,
       fleet_name:    fleetName,
       contact_name:  (formData.get('contact_name') as string ?? '').trim() || null,
       contact_phone: (formData.get('contact_phone') as string ?? '').trim() || null,
@@ -94,6 +109,10 @@ export default async function FleetAccountDetailPage({
       notes:         (formData.get('notes') as string ?? '').trim() || null,
     }).eq('id', id).eq('user_id', user.id)
 
+    if (error && isMissing198Column(error)) {
+      redirect(`/hd/fleet-accounts/${id}?edit=1&error=198`)
+      return
+    }
     if (error) {
       console.error('[fleet-accounts updateAccount] failed:', error.message)
       redirect(`/hd/fleet-accounts/${id}?edit=1&error=1`)
@@ -137,6 +156,12 @@ export default async function FleetAccountDetailPage({
 
   if (!account) notFound()
 
+  // Read on its own so the page still loads before migration 198 is applied.
+  const { data: exemptRow, error: exemptErr } = await supabase
+    .from('hd_fleet_accounts').select(CUSTOMER_EXEMPTION_SELECT).eq('id', id).eq('user_id', user.id).maybeSingle()
+  const exemptCols = (exemptErr ? null : exemptRow) as Record<string, unknown> | null
+  const exemption  = customerExemption(exemptCols)
+
   // ── Edit mode ──
   if (editMode) {
     const inputStyle = { background: 'var(--hd-inner)', border: '1px solid var(--hd-border)' }
@@ -152,6 +177,11 @@ export default async function FleetAccountDetailPage({
           {saveError && (
             <p className="text-sm px-3 py-2 rounded-lg" style={{ background: 'rgba(239,68,68,0.12)', color: 'var(--hd-negative)', border: '1px solid rgba(239,68,68,0.3)' }}>
               Account could not be saved. Business name is required.
+            </p>
+          )}
+          {taxError && (
+            <p className="text-sm px-3 py-2 rounded-lg" style={{ background: 'rgba(239,68,68,0.12)', color: 'var(--hd-negative)', border: '1px solid rgba(239,68,68,0.3)' }}>
+              {taxError}
             </p>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -179,6 +209,27 @@ export default async function FleetAccountDetailPage({
               <label className={lbl} style={{ color: 'var(--hd-text-faint)' }}>Notes</label>
               <textarea name="notes" rows={3} defaultValue={account.notes ?? ''} className={`${cls} resize-none`} style={inputStyle} />
             </div>
+            {/* Tax exemption (migration 198). Every new quote, work order and invoice for
+                this account starts exempt on what is ticked here. Parts and labor are
+                separate: which is taxable varies by state and by job. */}
+            {exemptCols && (
+              <div className="sm:col-span-2 rounded-lg p-4 space-y-3" style={{ border: '1px solid var(--hd-border)' }} data-testid="fleet-tax-exemption">
+                <p className={lbl} style={{ color: 'var(--hd-text-faint)' }}>Sales tax exemption</p>
+                <div className="flex gap-6 flex-wrap">
+                  <label className="flex items-center gap-2 text-sm text-white">
+                    <input type="checkbox" name="tax_exempt_parts" defaultChecked={exemptCols.tax_exempt_parts === true} /> Exempt on parts
+                  </label>
+                  <label className="flex items-center gap-2 text-sm text-white">
+                    <input type="checkbox" name="tax_exempt_labor" defaultChecked={exemptCols.tax_exempt_labor === true} /> Exempt on labor
+                  </label>
+                </div>
+                <div>
+                  <label className={lbl} style={{ color: 'var(--hd-text-faint)' }}>Exemption certificate number</label>
+                  <input name="tax_exempt_certificate" defaultValue={String(exemptCols.tax_exempt_certificate ?? '')}
+                    placeholder="Required when exempt" className={cls} style={inputStyle} />
+                </div>
+              </div>
+            )}
           </div>
           <div className="flex gap-3 pt-2">
             <button type="submit" className="px-6 py-2.5 rounded-lg text-sm font-semibold text-on-accent" style={{ background: HD_ORANGE }}>Save Account</button>
@@ -227,6 +278,11 @@ export default async function FleetAccountDetailPage({
         {savedMsg && (
           <p className="text-sm px-4 py-3 mt-3 rounded-lg" style={{ background: 'rgba(34,197,94,0.12)', color: 'var(--hd-positive)', border: '1px solid rgba(34,197,94,0.3)' }}>
             ✓ Account updated
+          </p>
+        )}
+        {exemption && (
+          <p data-testid="fleet-tax-exempt-badge" className="text-sm px-4 py-3 mt-3 rounded-lg" style={{ background: 'rgba(96,165,250,0.12)', color: 'var(--hd-info)', border: '1px solid rgba(96,165,250,0.3)' }}>
+            {exemptionPrintLine(exemption)}
           </p>
         )}
       </div>
