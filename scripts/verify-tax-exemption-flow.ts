@@ -144,8 +144,9 @@ async function run(): Promise<void> {
   const tok = (await rest(`invoices?select=public_token&id=eq.${invId}`))[0]?.public_token as string | null
   const page = tok ? await fetch(`${BASE}/invoice/${tok}`) : null
   const text = page?.ok ? visibleText(await page.text()) : null
-  record('the customer invoice prints the exemption and certificate', !!text?.includes(`certificate ${CERT}`),
-    !tok ? `finalize -> ${fin.status}, no token` : text == null ? 'customer copy did not load' : 'not in the rendered page')
+  const printed = !!text?.includes(`certificate ${CERT}`)
+  record('the customer invoice prints the exemption and certificate', printed,
+    printed ? `"certificate ${CERT}" on /invoice/<token>` : !tok ? `finalize -> ${fin.status}, no token` : text == null ? 'customer copy did not load' : 'not in the rendered page')
 }
 
 ;(async () => {
