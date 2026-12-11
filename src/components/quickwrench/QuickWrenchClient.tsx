@@ -19,7 +19,7 @@ import type {
 import { money } from '@/lib/format'
 import { splitCustomerName } from '@/lib/customer-name'
 import { enrichParts } from '@/lib/quickwrench-parts'
-import { estimateLabel, readLaborEstimate } from '@/lib/labor-estimate'
+import { estimateLabel, readLaborEstimate, tenthsMidpoint } from '@/lib/labor-estimate'
 
 // ─── Job catalog ──────────────────────────────────────────────────────────────
 
@@ -1240,6 +1240,12 @@ function libHoursHigh(i: LibItem): number | null {
   return lo != null && i.mobile_hours_high != null && Number.isFinite(n) && n > lo ? n : null
 }
 
+/** The hours a pick BILLS: a ranged card's midpoint in tenths, else its field time. */
+function libBilledHours(i: LibItem): number | null {
+  const lo = libHours(i), hi = libHoursHigh(i)
+  return lo != null && hi != null ? tenthsMidpoint(lo, hi) : lo
+}
+
 const SUGGESTION_LIMIT = 5
 
 // The hours a pick fills: FIELD (mobile) time only, else null. This used to fall back
@@ -1792,7 +1798,7 @@ export function QuoteTab({
                       onPick={item => {
                         onLaborDescChange(b.key, item.description)
                         // No field time: the hours go blank (0), never a guessed figure.
-                        onLaborHoursChange(b.key, libHours(item) ?? 0)
+                        onLaborHoursChange(b.key, libBilledHours(item) ?? 0)
                         pickLibraryItem(b.key, item)
                       }}
                     />
@@ -1891,7 +1897,7 @@ export function QuoteTab({
                     onText={v => updateExtraLabor(line.id, { description: v })}
                     onPick={item => {
                       // No field time: the hours go blank (0), never a guessed figure.
-                      updateExtraLabor(line.id, { description: item.description, hours: libHours(item) ?? 0 })
+                      updateExtraLabor(line.id, { description: item.description, hours: libBilledHours(item) ?? 0 })
                       pickLibraryItem(line.id, item)
                     }}
                   />

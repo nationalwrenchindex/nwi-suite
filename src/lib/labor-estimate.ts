@@ -37,6 +37,20 @@ export function toQuarterHour(h: number): number {
 }
 
 /**
+ * Nearest tenth of an hour - labor runs in TENTHS (1.1, 1.2), not quarters (Brock,
+ * Dec 2026). 2.25 -> 2.3, 3.24 -> 3.2. The epsilon keeps a half that binary floating
+ * point stores a hair low (1.15 is 1.1499...) rounding up, as it reads.
+ */
+export function toTenthHour(h: number): number {
+  return Math.round((h + Number.EPSILON) * 10) / 10
+}
+
+/** The midpoint of a range in tenths. 1.5-3.0 -> 2.3 (2.25 rounded half up). */
+export function tenthsMidpoint(low: number, high: number): number {
+  return toTenthHour((low + high) / 2)
+}
+
+/**
  * THE range rule (Brock, Nov 2026): a range bills its midpoint, rounded to the nearest
  * quarter hour - 2.0-3.0 is 2.5, 2.5-3.25 is 3.0. The one place it is computed: the AI
  * estimates below and the HD labor-card pick (QuoteForm) both call this.
@@ -96,5 +110,52 @@ export function readLaborEstimate(v: unknown): LaborEstimate | null {
     source: 'ai', low, high,
     suggested: Number.isFinite(suggested) ? suggested : rangeMidpoint(low, high),
     text: typeof o.text === 'string' ? o.text : '',
+  }
+}
+
+// ─── The labor a DIAGNOSIS states (HD QuickWrench) ──────────────────────────────
+//
+// The HD prompts end every answer with labelled labor lines:
+//   reefer  "Book Time: 2.0 hours" / "Mobile Field Time: 2.5 to 2.75 hours"
+//   truck   "Estimated Labor: 1.5-3.0 hours"
+// and, on their own lines, "Diagnostic fee: 1.0 hour" and "Road call fee: ...". Only the
+// labelled job lines are read, so a fee is never taken for the job's hours - the
+// first-number rule above, run over a whole answer, would bill "1.0 hr diag" as the job.
+//
+// Each figure is the midpoint of its range in TENTHS (1.5-3.0 -> 2.3), carried as a
+// LaborEstimate so the line is marked ESTIMATED and its range shown beside the hours.
+// A label with no number, or no label at all, is null: the caller bills no invented
+// hour (the hand-off used to send a fixed 1.0 book / 1.5 mobile whatever the AI said).
+
+export interface DiagnosisLabor {
+  /** Book (shop) time: Book Time, else Estimated Labor, else Mobile Field Time. */
+  book:   LaborEstimate | null
+  /** Field (mobile) time - what the line bills: Mobile Field Time, else Estimated Labor, else Book Time. */
+  mobile: LaborEstimate | null
+}
+
+// A label at the start of a line, allowing a list bullet or stray emphasis around it.
+// Spaces and tabs only around the label ([ \t], never \s), so a match never runs onto
+// the next line.
+const labelled = (label: string) => new RegExp(String.raw`^[ \t*\-•]*${label}[ \t*]*:[ \t*]*(.+)$`, 'im')
+const BOOK_RE      = labelled(String.raw`book[ \t]*time`)
+const MOBILE_RE    = labelled(String.raw`mobile[ \t]*(?:field[ \t]*)?time`)
+const ESTIMATED_RE = labelled(String.raw`estimated[ \t]+labor(?:[ \t]+time)?`)
+
+function labelledEstimate(text: string, re: RegExp): LaborEstimate | null {
+  const m = text.match(re)
+  if (!m) return null
+  const e = parseLaborEstimate(m[1])
+  return e ? { ...e, suggested: tenthsMidpoint(e.low, e.high) } : null
+}
+
+export function parseDiagnosisLabor(analysis: string | null | undefined): DiagnosisLabor {
+  const t = String(analysis ?? '')
+  const book = labelledEstimate(t, BOOK_RE)
+  const mobile = labelledEstimate(t, MOBILE_RE)
+  const estimated = labelledEstimate(t, ESTIMATED_RE)
+  return {
+    book:   book ?? estimated ?? mobile,
+    mobile: mobile ?? estimated ?? book,
   }
 }

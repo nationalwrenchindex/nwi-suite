@@ -279,15 +279,20 @@ export default function HDCalendarClient() {
       const p = JSON.parse(raw) as {
         complaint?: string; notes?: string; service_type?: string
         unit_manufacturer?: string; unit_model?: string; unit_serial?: string
-        lineItems?: Array<{ mobile_hours: number; description?: string }>
+        lineItems?: Array<{ mobile_hours: number; description?: string; diagnostic_fee_line?: boolean }>
         labor_rate?: number
         unit_hours?: number | string | null; vehicle_odometer?: number | string | null
       }
       const reading = (v: unknown) => (v != null && String(v).trim() !== '' ? String(v).trim() : null)
       const hoursIn = reading(p.unit_hours), odoIn = reading(p.vehicle_odometer)
       setHandoffReadings({ ...(hoursIn ? { unit_hours: hoursIn } : {}), ...(odoIn ? { vehicle_odometer: odoIn } : {}) })
-      // Seed the duration from the diagnostic's own labor estimate.
-      const hours = (p.lineItems ?? []).reduce((s, li) => s + (Number(li.mobile_hours) || 0), 0)
+      // Seed the duration from the diagnostic's own labor estimate. The Diagnostic Fee
+      // line is billed (it is in `lines` below) but is not time the job takes, so it
+      // never counts toward the duration - it made 1.5 + a 5.0 card read as 7.5.
+      // Summed in tenths so 2.3 + 5.0 reads 7.3, not 7.299999.
+      const hours = Math.round((p.lineItems ?? [])
+        .filter(li => !li.diagnostic_fee_line)
+        .reduce((s, li) => s + (Number(li.mobile_hours) || 0), 0) * 10) / 10
       const lines = (p.lineItems ?? [])
         .map(li => ({ description: String(li.description ?? '').trim(), hours: Number(li.mobile_hours) || 0 }))
         .filter(l => l.description)

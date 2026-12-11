@@ -32,6 +32,7 @@ import { deliverHDDocument, hasDeliveryTarget } from '@/lib/hd/deliver-document'
 import { ReadingBox } from '@/components/hd/WorkOrderUnitHours'
 import { lastKnownHours } from '@/lib/hd/unit-hours'
 import { readHandoffCustomer } from '@/lib/hd/qw-handoff'
+import { estimateLabel, readLaborEstimate, type LaborEstimate } from '@/lib/labor-estimate'
 import {
   DiscountEditor, draftFrom, discountFromDraft, type DiscountDraft,
 } from '@/components/shared/DiscountEditor'
@@ -72,6 +73,9 @@ interface LineItem {
   /** The labor card this line came from (hd_repair_items.id), while it still has the
    *  card's name. Carried to the work order on approval (migration 187). */
   repair_item_id?: string
+  /** The AI's stated range these hours started from (QuickWrench): the line reads
+   *  ESTIMATED. Stored in the quote's line_items JSONB; never in the customer's copy. */
+  labor_estimate?: LaborEstimate
 }
 
 /** A labor line priced at a rate: its hours times the rate, low and high. */
@@ -486,6 +490,8 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
           description: string
           book_hours: number; book_hours_max: number
           mobile_hours: number; mobile_hours_max: number
+          /** The AI's stated range behind the hours (HD QuickWrench, lib/labor-estimate). */
+          labor_estimate?: unknown
         }>
       }
       // QuickWrench sends the tech's configured rate. A hand-off without one (the
@@ -543,20 +549,24 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
         labor_rate: rate,
       }))
       if (prefill.lineItems?.length) {
-        setLineItems(prefill.lineItems.map(li => ({
-          id:                     crypto.randomUUID(),
-          type:                   'labor' as const,
-          description:            li.description,
-          book_hours:             li.book_hours,
-          book_hours_max:         li.book_hours_max,
-          mobile_hours:           li.mobile_hours,
-          mobile_hours_max:       li.mobile_hours_max,
-          requires_refrigeration: false,
-          recharge_added:         false,
-          part_number: '', quantity: 0, unit_cost: 0,
-          amount:     parseFloat((li.mobile_hours     * rate).toFixed(2)),
-          amount_max: parseFloat((li.mobile_hours_max * rate).toFixed(2)),
-        })))
+        setLineItems(prefill.lineItems.map(li => {
+          const estimate = readLaborEstimate(li.labor_estimate)
+          return {
+            id:                     crypto.randomUUID(),
+            type:                   'labor' as const,
+            description:            li.description,
+            book_hours:             li.book_hours,
+            book_hours_max:         li.book_hours_max,
+            mobile_hours:           li.mobile_hours,
+            mobile_hours_max:       li.mobile_hours_max,
+            requires_refrigeration: false,
+            recharge_added:         false,
+            part_number: '', quantity: 0, unit_cost: 0,
+            amount:     parseFloat((li.mobile_hours     * rate).toFixed(2)),
+            amount_max: parseFloat((li.mobile_hours_max * rate).toFixed(2)),
+            ...(estimate ? { labor_estimate: estimate } : {}),
+          }
+        }))
       }
     } catch {} })()
   }, [])
@@ -1760,6 +1770,14 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
                         </div>
                         {item.recharge_added && (
                           <span className="block text-xs mt-0.5 ml-7" style={{ color: '#9A3412' }}>+ refrigeration recovery &amp; recharge</span>
+                        )}
+                        {/* The AI's stated range behind these hours: ESTIMATED, and where the
+                            number came from (lib/labor-estimate). Shop-only - the customer's
+                            copy is an allowlist that never carries labor_estimate. */}
+                        {item.labor_estimate && (
+                          <span data-testid="hd-quote-labor-estimate" className="block text-xs mt-0.5 ml-7 uppercase tracking-wide" style={{ color: '#9A3412' }}>
+                            {estimateLabel(item.labor_estimate)}
+                          </span>
                         )}
                       </div>
                       {/* Editable book hours */}
