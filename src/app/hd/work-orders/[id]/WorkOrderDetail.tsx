@@ -14,6 +14,7 @@ import { inspectionDateLabel, type InspectionSummary } from '@/lib/hd/inspection
 import { BrandHeader } from '@/components/BrandHeader'
 import WorkOrderLineItems from '@/components/hd/WorkOrderLineItems'
 import DiagnosticReference from '@/components/hd/DiagnosticReference'
+import WorkOrderSafetyBanner from '@/components/hd/WorkOrderSafetyBanner'
 import type { DiagnosticSnapshot } from '@/lib/hd/diagnostic-snapshots'
 import { newLaborLineRate } from '@/lib/hd/labor-rate'
 import WorkOrderDiscount from '@/components/hd/WorkOrderDiscount'
@@ -449,6 +450,11 @@ export default function WorkOrderDetail({ workOrder: wo, photos: initialPhotos, 
       >
         <BrandHeader branding={branding} subtitle={`Work Order ${woLabel}`} logoAlt="" />
       </div>
+
+      {/* The hazard blocks of the QuickWrench results saved on this work order, first,
+          where the tech in the field reads them. Shop only and print-hidden; read from
+          the snapshots, never copied into any field (WorkOrderSafetyBanner). */}
+      <WorkOrderSafetyBanner snapshots={diagnosticSnapshots} jobLabels={diagnosticJobLabels} />
 
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3 mb-6">

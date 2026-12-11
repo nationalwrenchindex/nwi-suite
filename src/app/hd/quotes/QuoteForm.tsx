@@ -33,6 +33,7 @@ import { ReadingBox } from '@/components/hd/WorkOrderUnitHours'
 import { lastKnownHours } from '@/lib/hd/unit-hours'
 import { readHandoffCustomer } from '@/lib/hd/qw-handoff'
 import { estimateLabel, readLaborEstimate, type LaborEstimate } from '@/lib/labor-estimate'
+import { parseAnalysis, stripLaborLines } from '@/lib/hd/qw-analysis'
 import {
   DiscountEditor, draftFrom, discountFromDraft, type DiscountDraft,
 } from '@/components/shared/DiscountEditor'
@@ -586,7 +587,17 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
         setQwAvailable(false)
         return
       }
-      setForm(f => ({ ...f, diagnosis: stored.analysis }))
+      // COMMON FIX ONLY (Brock, Dec 2026). The diagnosis box prints on the customer's
+      // quote, so it takes the repair the shop is quoting - never the alarm meaning,
+      // the causes, the diagnostic steps or the safety warnings, which are the tech's
+      // and stay on the work order's saved result. Labor lines come out too: the hours
+      // are priced on the labor line, never stated in the write-up.
+      const fix = stripLaborLines(parseAnalysis(stored.analysis).find(sec => sec.key === 'COMMON FIX')?.content ?? '')
+      if (!fix) {
+        setToast('That QuickWrench result has no Common Fix to pull - nothing was changed.')
+        return
+      }
+      setForm(f => ({ ...f, diagnosis: fix }))
       const ts = new Date(stored.timestamp).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
       setQwPulledNote(`Pulled from QuickWrench — ${stored.model ?? ''} at ${ts}`)
     } catch {
