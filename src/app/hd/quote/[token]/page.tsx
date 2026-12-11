@@ -14,7 +14,7 @@ import type { Metadata } from 'next'
 import { createServiceClient } from '@/lib/supabase/service'
 import { HD_QUOTE_PUBLIC_SELECT, HD_QUOTE_PUBLIC_SELECT_178_COLUMNS } from '@/lib/hd/quote-approval'
 import HDQuoteApprovalClient, { type PublicHDQuote } from './HDQuoteApprovalClient'
-import { customerLines } from '@/lib/customer-copy'
+import { customerHdQuote } from '@/lib/customer-copy'
 
 export const dynamic = 'force-dynamic'
 
@@ -74,10 +74,12 @@ export default async function HDPublicQuotePage(
   // The readings (179 + 183), read on their own so the page still loads before 183.
   const { data: readings } = await read('unit_hours, vehicle_odometer')
 
-  // hd_quotes lines: unit_cost is the SELL price, unit_cost_base the cost (lib/customer-copy).
-  const raw = { ...(data as unknown as PublicHDQuote & { user_id: string }), ...((readings ?? {}) as Partial<PublicHDQuote>) }
-  const quote = { ...raw, line_items: customerLines(raw.line_items, false) }
-  const business = await businessNameFor(quote.user_id)
+  // The row is read server-side; what crosses to the client component is ONLY the
+  // allowlisted projection (customerHdQuote, lib/customer-copy). user_id is used here,
+  // on the server, to name the shop - it is never part of the page payload.
+  const raw = { ...(data as unknown as Record<string, unknown>), ...((readings ?? {}) as Record<string, unknown>) }
+  const quote = customerHdQuote(raw) as unknown as PublicHDQuote
+  const business = await businessNameFor((raw.user_id as string | null) ?? null)
 
   return (
     <div className="min-h-dvh" style={{ background: 'var(--hd-bg)' }}>

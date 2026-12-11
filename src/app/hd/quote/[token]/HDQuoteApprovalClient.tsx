@@ -28,17 +28,17 @@ interface QuoteLine {
   description?: string
   part_number?: string
   quantity?: number
-  unit_cost?: number
-  unit_price?: number
   amount?: number
   mobile_hours?: number
   book_hours?: number
 }
 
+/**
+ * What this page receives: exactly the allowlist in customerHdQuote (lib/customer-copy).
+ * A field added here must be added there too, or it never arrives.
+ */
 export interface PublicHDQuote {
-  id: string
   quote_number: string
-  status: string
   customer_name: string | null
   unit_manufacturer: string | null
   unit_model: string | null
@@ -52,7 +52,6 @@ export interface PublicHDQuote {
   vehicle_odometer?: number | string | null
   complaint: string | null
   diagnosis: string | null
-  notes: string | null
   line_items: QuoteLine[] | null
   labor_rate: number | null
   subtotal_labor: number | null
@@ -62,10 +61,8 @@ export interface PublicHDQuote {
   /** Migration 178. Absent before it. */
   service_call_fee?: number | null
   travel_hours: number | null
-  travel_rate: number | null
   travel_amount: number | null
   mileage_miles: number | null
-  mileage_rate: number | null
   mileage_amount: number | null
   shop_supplies_percent_applied: number | null
   shop_supplies_fee: number | null
@@ -81,7 +78,6 @@ export interface PublicHDQuote {
   valid_until: string | null
   approved_at: string | null
   declined_at: string | null
-  customer_po_number: string | null
 }
 
 const money = (n: number | null | undefined): string =>
