@@ -1384,7 +1384,7 @@ async function hwDoors(F: string, profile: Record<string, unknown>, surface: '/h
   const SNAP_MODEL = `${MARK} snap model`
   const snap = await api('POST', '/api/hd/diagnostic-snapshots', {
     tool: 'reefer', work_order_id: woId, manufacturer: 'Thermo King', model: SNAP_MODEL,
-    analysis: `ALARM MEANING:\n${MARK} snapshot analysis\n\nCOMMON FIX:\n${MARK} replace the sensor.`,
+    analysis: `ALARM MEANING:\n${MARK} snapshot analysis\n\nCOMMON FIX:\n${MARK} replace the sensor.\n\nSAFETY WARNINGS:\n${MARK} safety: turn off the unit and apply lockout.`,
   })
   const invPage = await page(`${surface}/invoices/${wInvId}`)
   const invPdf = await page(`/api/hd/invoices/${wInvId}/pdf`)
@@ -1393,6 +1393,21 @@ async function hwDoors(F: string, profile: Record<string, unknown>, surface: '/h
       && !!invPdf && !invPdf.html.includes(SNAP_MODEL) && !invPdf.html.includes(`${MARK} snapshot analysis`),
     `save -> ${snap.status} ${String(snap.json.error ?? '')}; page ${invPage ? (invPage.html.includes(SNAP_MODEL) ? 'shows it' : 'does NOT show it') : 'did not load'}; ` +
     `PDF ${invPdf ? (invPdf.html.includes(SNAP_MODEL) ? 'CARRIES IT' : 'clean') : 'did not load'}`)
+
+  // THE SAFETY BANNER (shop only): the saved result's safety section heads the work
+  // order screen, classified UNIT MUST BE OFF; never on the invoice page or the PDF.
+  const SAFETY_TEXT = `${MARK} safety: turn off the unit`
+  const woWithSnap = await page(`${surface}/work-orders/${woId}`)
+  const banner = woWithSnap?.html.match(/data-testid="wo-safety-banner"[\s\S]*?<\/section>/)?.[0] ?? ''
+  record(F, `the work order shows the saved result's safety warning in its shop-only banner (${surface})`,
+    !!banner && banner.includes(SAFETY_TEXT) && /UNIT MUST BE OFF/.test(banner)
+      && !!woWithSnap && /class="print:hidden[^"]*"[^>]*data-testid="wo-safety-banner"/.test(woWithSnap.html)
+      && !!invPage && !invPage.html.includes('wo-safety-banner') && !!invPdf && !invPdf.html.includes(SAFETY_TEXT),
+    woWithSnap
+      ? (banner
+          ? `banner ${banner.includes(SAFETY_TEXT) ? 'has' : 'LACKS'} the warning; invoice ${invPage?.html.includes('wo-safety-banner') ? 'HAS A BANNER' : 'clean'}; PDF ${invPdf?.html.includes(SAFETY_TEXT) ? 'CARRIES IT' : 'clean'}`
+          : 'no banner rendered')
+      : 'work order did not load')
 
   const wInv = (await rest<Record<string, unknown>>(`hd_invoices?id=eq.${wInvId}&select=*`))[0] ?? {}
   record(F, 'drive time and mileage reach the invoice', Number(wInv.travel_hours) === HW_JOB.travelHours && Number(wInv.mileage_miles) === HW_JOB.miles &&
