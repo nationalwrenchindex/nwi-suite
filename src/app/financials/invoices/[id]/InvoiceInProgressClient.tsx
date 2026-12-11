@@ -320,7 +320,7 @@ function LaborRow({
         onChange={e => update('description', e.target.value)}
       />
       <input
-        type="number" min="0" step="0.25"
+        type="number" min="0" step="0.1"
         className="nwi-input py-2 text-sm text-center"
         value={item.hours}
         onChange={e => update('hours', Number(e.target.value))}
@@ -1585,7 +1585,7 @@ export default function InvoiceInProgressClient({ invoice, isDetailer = false }:
               <label className="block">
                 <span className="text-white/50 text-xs">Travel hours</span>
                 <input
-                  type="number" min="0" step="0.25" inputMode="decimal"
+                  type="number" min="0" step="0.1" inputMode="decimal"
                   className="nwi-input text-sm w-full mt-1"
                   value={travelHours || ''}
                   onChange={e => setTravelHours(Math.max(0, Number(e.target.value) || 0))}

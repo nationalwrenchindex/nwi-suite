@@ -1862,7 +1862,7 @@ export function QuoteTab({
                     <div className="flex items-center gap-1.5">
                       <span className="text-white/50 text-xs">Labor</span>
                       <input
-                        type="number" min={0.25} step={0.25}
+                        type="number" min={0.1} step={0.1}
                         value={b.laborHrs || ''}
                         placeholder="hrs"
                         onChange={e => onLaborHoursChange(b.key, Number(e.target.value) || 0)}
@@ -1905,7 +1905,7 @@ export function QuoteTab({
                     onSave={() => saveLaborToLibrary(line.id, line.description, line.hours)} />
                 </div>
                 <input
-                  type="number" min={0} step={0.25}
+                  type="number" min={0} step={0.1}
                   value={line.hours || ''}
                   placeholder="hrs"
                   onChange={e => updateExtraLabor(line.id, { hours: Number(e.target.value) || 0 })}

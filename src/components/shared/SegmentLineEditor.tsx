@@ -136,7 +136,7 @@ export default function SegmentLineEditor({
               <div>
                 <label className="nwi-label text-[10px]">Hours</label>
                 <input
-                  type="number" min={0} step={0.25} className="nwi-input text-sm"
+                  type="number" min={0} step={0.1} className="nwi-input text-sm"
                   value={line.quantity} disabled={disabled}
                   onChange={e => update(i, { quantity: Number(e.target.value) || 0 })}
                 />

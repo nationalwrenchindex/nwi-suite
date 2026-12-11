@@ -8,8 +8,10 @@
 // against the $337.50 that was quoted: $202 left on one job.
 //
 // The rule now:
-//   - a range starts at its MIDPOINT, rounded to the nearest quarter hour
-//     (2.5-4.0 -> 3.25);
+//   - a range starts at its MIDPOINT, rounded to the nearest TENTH of an hour
+//     (2.5-4.0 -> 3.3). Labor runs in tenths, not quarters (Brock, Dec 2026); it was
+//     the quarter hour until then (2.5-4.0 -> 3.25), and a figure already saved on a
+//     document keeps what it was saved at - readLaborEstimate never re-rounds it;
 //   - the range it came from travels with the number and is shown beside it
 //     ("estimated 2.5-4.0 hours");
 //   - the tech can change it before it reaches the quote - they are at the vehicle;
@@ -25,39 +27,35 @@ export interface LaborEstimate {
   /** The range as the AI gave it, in hours. low === high for a single figure. */
   low:       number
   high:      number
-  /** What the line STARTED at: the midpoint to the quarter hour. The tech may change it. */
+  /** What the line STARTED at: the midpoint to the tenth of an hour. The tech may change it. */
   suggested: number
   /** The model's own words, for the record. */
   text:      string
 }
 
-/** Nearest quarter hour. 3.25 stays 3.25; 3.3 -> 3.25; 3.4 -> 3.5. */
-export function toQuarterHour(h: number): number {
-  return Math.round(h * 4) / 4
-}
-
 /**
  * Nearest tenth of an hour - labor runs in TENTHS (1.1, 1.2), not quarters (Brock,
  * Dec 2026). 2.25 -> 2.3, 3.24 -> 3.2. The epsilon keeps a half that binary floating
- * point stores a hair low (1.15 is 1.1499...) rounding up, as it reads.
+ * point stores a hair low (1.15 is 1.1499...) rounding up, as it reads. This replaced
+ * toQuarterHour; nothing rounds labor to a quarter any more.
  */
 export function toTenthHour(h: number): number {
   return Math.round((h + Number.EPSILON) * 10) / 10
 }
 
-/** The midpoint of a range in tenths. 1.5-3.0 -> 2.3 (2.25 rounded half up). */
-export function tenthsMidpoint(low: number, high: number): number {
+/**
+ * THE range rule (Brock, Nov 2026; tenths since Dec 2026): a range bills its midpoint,
+ * rounded to the nearest tenth - 2.0-3.0 is 2.5, 1.5-3.0 is 2.3, 5.0-10.0 is 7.5. The
+ * one place it is computed: the AI estimates below, the HD labor-card pick (QuoteForm,
+ * LaborLineModal), HD QuickWrench's Suggested Repairs and Trailer ABS, and LD's library
+ * pick all call this.
+ */
+export function rangeMidpoint(low: number, high: number): number {
   return toTenthHour((low + high) / 2)
 }
 
-/**
- * THE range rule (Brock, Nov 2026): a range bills its midpoint, rounded to the nearest
- * quarter hour - 2.0-3.0 is 2.5, 2.5-3.25 is 3.0. The one place it is computed: the AI
- * estimates below and the HD labor-card pick (QuoteForm) both call this.
- */
-export function rangeMidpoint(low: number, high: number): number {
-  return toQuarterHour((low + high) / 2)
-}
+/** The same rule under the name the QuickWrench pages use. */
+export const tenthsMidpoint = rangeMidpoint
 
 // "2.5 - 4.0", "2.5-4", "2.5 to 4.0", "2.5–4.0" (en dash), "2.5 — 4" (em dash).
 const RANGE = /(\d+(?:\.\d+)?)\s*(?:-|–|—|to)\s*(\d+(?:\.\d+)?)/i
@@ -84,7 +82,7 @@ export function parseLaborEstimate(text: string | null | undefined): LaborEstima
   }
   if (s) {
     const n = parseFloat(s[1])
-    if (Number.isFinite(n) && n > 0) return { source: 'ai', low: n, high: n, suggested: toQuarterHour(n), text: t }
+    if (Number.isFinite(n) && n > 0) return { source: 'ai', low: n, high: n, suggested: toTenthHour(n), text: t }
   }
   return null
 }

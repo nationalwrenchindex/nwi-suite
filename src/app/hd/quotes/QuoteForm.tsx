@@ -1782,7 +1782,7 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
                       </div>
                       {/* Editable book hours */}
                       <input
-                        type="number" min={0} step={0.25}
+                        type="number" min={0} step={0.1}
                         value={item.book_hours}
                         onChange={e => updateLineHours(item.id, 'book', e.target.value)}
                         className="hidden md:block"
@@ -1791,7 +1791,7 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
                       />
                       {/* Editable mobile hours */}
                       <input
-                        type="number" min={0} step={0.25}
+                        type="number" min={0} step={0.1}
                         value={item.mobile_hours}
                         onChange={e => updateLineHours(item.id, 'mobile', e.target.value)}
                         style={{ ...lineInp, textAlign: 'right' }}

@@ -294,7 +294,7 @@ export default function EditInvoiceForm({ invoice, shopLaborRate, shop = null }:
                   <div className="flex items-center gap-3 flex-wrap text-xs" style={{ color: MUTED }}>
                     {item.type === 'labor' ? (
                       <label className="flex items-center gap-1">Hours
-                        <input type="number" min={0} step={0.25} value={item.mobile_hours} onChange={e => updateHours(item.id, e.target.value)}
+                        <input type="number" min={0} step={0.1} value={item.mobile_hours} onChange={e => updateHours(item.id, e.target.value)}
                           style={{ width: 80, border: `1px solid ${BORDER}`, borderRadius: 6, padding: '4px 8px', fontSize: 13, textAlign: 'right' }} />
                         <span>× {fmt(rate)}/hr</span>
                       </label>

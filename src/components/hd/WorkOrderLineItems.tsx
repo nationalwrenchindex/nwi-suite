@@ -726,7 +726,7 @@ export default function WorkOrderLineItems({
                         {/* Labor bills by the hour, so quantity IS hours and the step
                             matches how a tech books time. */}
                         <input
-                          type="number" min="0" step={isPart ? '1' : '0.25'}
+                          type="number" min="0" step={isPart ? '1' : '0.1'}
                           className={inputCls} style={inputStyle} disabled={!canEdit}
                           value={d.quantity} onChange={e => update(d.key, { quantity: e.target.value })}
                         />

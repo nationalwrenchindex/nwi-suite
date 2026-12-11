@@ -413,7 +413,7 @@ export default function WorkOrderForm({
           {(!extrasLoaded || extras.billTravel) && (
             <div>
               <label className="nwi-label text-[10px]">Travel Hours</label>
-              <input type="number" min={0} step={0.25} className="nwi-input text-sm"
+              <input type="number" min={0} step={0.1} className="nwi-input text-sm"
                 value={travelHours} disabled={isLocked}
                 onChange={e => setTravelHours(Number(e.target.value) || 0)} />
             </div>

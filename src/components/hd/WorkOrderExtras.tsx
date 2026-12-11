@@ -219,7 +219,7 @@ export default function WorkOrderExtras({ workOrderId, locked }: { workOrderId: 
           {showTravel && (
             <label className="block">
               <span className="text-xs" style={{ color: 'var(--hd-text-muted)' }}>Drive time (hours)</span>
-              <input type="number" min="0" step="0.25" inputMode="decimal" value={hours} disabled={disabled}
+              <input type="number" min="0" step="0.1" inputMode="decimal" value={hours} disabled={disabled}
                 onChange={e => setHours(e.target.value)} data-testid="wo-extras-hours"
                 className="w-full mt-1 px-3 py-2.5 rounded-lg text-base sm:text-sm text-white" style={field} />
               <span className="block text-[11px] mt-1" style={{ color: 'var(--hd-text-faint)' }}>{usd(travelRate)}/hr, taxed as labor</span>

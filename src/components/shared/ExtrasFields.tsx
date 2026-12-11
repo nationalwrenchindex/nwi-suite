@@ -52,7 +52,7 @@ export function ExtrasInputs({
         <label className="block">
           <span className="nwi-field-label text-xs">Travel hours</span>
           <input
-            type="number" min="0" step="0.25" inputMode="decimal" disabled={disabled}
+            type="number" min="0" step="0.1" inputMode="decimal" disabled={disabled}
             className="nwi-input text-sm w-full mt-1"
             value={travelHours || ''}
             onChange={e => onTravelHours(Math.max(0, Number(e.target.value) || 0))}
