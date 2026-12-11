@@ -4,6 +4,7 @@ import AppNav from '@/components/layout/AppNav'
 import InvoiceInProgressClient from './InvoiceInProgressClient'
 import FinalizedInvoiceClient from './FinalizedInvoiceClient'
 import type { Invoice } from '@/types/financials'
+import { readWorkOrderHold } from '@/lib/invoice-work-order-hold'
 
 export const metadata = { title: 'Invoice — National Wrench Index Suite™' }
 
@@ -52,11 +53,14 @@ export default async function InvoiceDetailPage({
 
   // in_progress → editable editor
   if (inv.invoice_status === 'in_progress') {
+    // The work order it was built from, and whether that work order is out being
+    // corrected (lib/invoice-work-order-hold). Null for a quote or from-scratch invoice.
+    const workOrderHold = await readWorkOrderHold(supabase, user.id, inv as unknown as { id: string; source_work_order_id?: unknown })
     return (
       <div className="min-h-dvh bg-dark flex flex-col">
         <AppNav businessName={bizName} businessType={businessType} workOrdersEnabled={profile.work_orders_enabled ?? false} />
         <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 py-6">
-          <InvoiceInProgressClient invoice={inv} isDetailer={businessType === 'detailer'} />
+          <InvoiceInProgressClient invoice={inv} isDetailer={businessType === 'detailer'} workOrderHold={workOrderHold} />
         </main>
       </div>
     )

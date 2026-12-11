@@ -79,6 +79,18 @@ export default async function WorkOrderDetailPage({
 
   const meta = STATUS_META[wo.status]
 
+  // An invoice sent back to this work order from its in-progress screen
+  // (lib/invoice-work-order-hold): unlocked here for a correction, waiting on Create
+  // Invoice to rebuild it. Named so the shop knows which invoice the button updates.
+  const { data: waitingRows } = wo.converted_invoice_id ? { data: [] } : await supabase
+    .from('invoices')
+    .select('id, invoice_number')
+    .eq('user_id', user.id)
+    .eq('source_work_order_id', wo.id)
+    .eq('invoice_status', 'in_progress')
+    .limit(1)
+  const waiting = (waitingRows ?? [])[0] as { id: string; invoice_number: string } | undefined
+
   return (
     <div className="min-h-dvh bg-dark flex flex-col">
       <AppNav
@@ -108,6 +120,18 @@ export default async function WorkOrderDetailPage({
             {wo.po_number ? ` · PO ${wo.po_number}` : ''}
           </p>
         </div>
+
+        {waiting && (
+          <div data-testid="wo-invoice-waiting" className="mb-6 rounded-xl border border-amber-400/40 bg-amber-400/10 px-4 py-3">
+            <p className="text-amber-200 text-sm font-semibold">
+              Invoice {waiting.invoice_number} is waiting on this work order.
+            </p>
+            <p className="text-white/60 text-sm mt-1">
+              Make your changes, then press Create Invoice. {waiting.invoice_number} is rebuilt from
+              this work order and keeps its number.
+            </p>
+          </div>
+        )}
 
         <WorkOrderForm
           workOrder={wo}

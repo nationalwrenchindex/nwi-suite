@@ -24,6 +24,7 @@ import {
 } from '@/lib/billable-extras'
 import { serviceCallBuckets, serviceCallColumns, serviceCallOf, writeToleratingServiceCall } from '@/lib/service-call'
 import { odometerCarry } from '@/lib/odometer'
+import { returnRefusal } from '@/lib/invoice-work-order-hold'
 
 export const dynamic = 'force-dynamic'
 
@@ -412,12 +413,48 @@ export async function POST(
     ...carriedTerms(sourceQuote),
   }
 
+  // ── AN INVOICE SENT BACK TO THIS WORK ORDER (lib/invoice-work-order-hold) ──
+  // The edit control on the in-progress invoice unlocked this work order for a
+  // correction. That invoice is REBUILT here, in place: same id, same number, same
+  // start date, every figure from the work order as now stored. A new number for the
+  // same job would leave a gap the shop's books have to explain. Only an invoice the
+  // customer cannot have seen qualifies - anything else gets a new invoice as before.
+  const { data: heldRows } = await supabase
+    .from('invoices')
+    .select('*')
+    .eq('user_id', user.id)
+    .eq('source_work_order_id', id)
+    .eq('invoice_status', 'in_progress')
+    .order('created_at', { ascending: false })
+    .limit(1)
+  const held = (heldRows ?? []).find(r => !returnRefusal(r as Record<string, unknown>)) as Record<string, unknown> | undefined
+
+  const row: Record<string, unknown> = held
+    ? (() => {
+        // What the rebuild keeps: who it is, its number and the day it started.
+        const { user_id: _u, invoice_number: _n, invoice_date: _d, started_at: _s, ...refill } =
+          invoiceInsert as unknown as Record<string, unknown>
+        void _u; void _n; void _d; void _s
+        // The insert writes the discount and the service call fee ONLY when there is
+        // one. A rebuild must also take OFF one the work order no longer carries, or the
+        // old invoice's would survive beside a total that excludes it. Cleared only where
+        // the invoice holds one, so a database without 165 / 180 is never asked to.
+        if (!discounted && held.discount != null) refill.discount = null
+        if (parentCall.fee <= 0 && Number(held.service_call_fee ?? 0) > 0) {
+          Object.assign(refill, serviceCallColumns(0, parentCall.tax))
+        }
+        return refill
+      })()
+    : invoiceInsert as unknown as Record<string, unknown>
+
   const { data: invoice, error: insertErr } = await writeToleratingMigration142<
     Record<string, unknown>,
     Record<string, unknown>
   >(
-    invoiceInsert as unknown as Record<string, unknown>,
-    row => writeToleratingServiceCall(row, r => supabase.from('invoices').insert(r).select(INVOICE_SELECT).single()),
+    row,
+    r0 => writeToleratingServiceCall(r0, r => held
+      ? supabase.from('invoices').update(r).eq('id', String(held.id)).eq('user_id', user.id).select(INVOICE_SELECT).single()
+      : supabase.from('invoices').insert(r).select(INVOICE_SELECT).single()),
   )
 
   if (insertErr && isMissing165Column(insertErr)) {
@@ -440,5 +477,8 @@ export async function POST(
 
   if (lockErr) console.error('[work-orders/convert] lock failed', lockErr)
 
-  return NextResponse.json({ invoice, invoice_id: invoice.id }, { status: 201 })
+  return NextResponse.json(
+    { invoice, invoice_id: invoice.id, ...(held ? { rebuilt: true } : {}) },
+    { status: held ? 200 : 201 },
+  )
 }

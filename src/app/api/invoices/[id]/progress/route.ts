@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { isMissingTaxBreakdownColumn } from '@/lib/tax'
 import { missingMigration142Column, withoutMigration142Columns } from '@/lib/migration-142'
 import { createClient } from '@/lib/supabase/server'
+import { heldMessage, readWorkOrderHold } from '@/lib/invoice-work-order-hold'
 import { discountForWrite, isMissing165Column, MIGRATION_165_MESSAGE } from '@/lib/document-discount'
 import { isMissingServiceCallColumn, serviceCallFee, serviceCallFromBody, withoutServiceCall, MIGRATION_180_MESSAGE } from '@/lib/service-call'
 import { odometerFromBody } from '@/lib/odometer'
@@ -53,6 +54,14 @@ export async function PATCH(
       { error: 'Can only edit invoices that are In Progress' },
       { status: 400 }
     )
+  }
+
+  // HELD (lib/invoice-work-order-hold): its work order is out for editing and is about
+  // to replace these figures, so an edit here would be overwritten without a word.
+  {
+    const { data: srcRow } = await supabase.from('invoices').select('source_work_order_id').eq('id', id).eq('user_id', user.id).single()
+    const hold = await readWorkOrderHold(supabase, user.id, { id, source_work_order_id: srcRow?.source_work_order_id })
+    if (hold?.held) return NextResponse.json({ error: heldMessage(hold) }, { status: 409 })
   }
 
   const updates: Record<string, unknown> = {}
