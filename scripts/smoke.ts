@@ -513,7 +513,7 @@ async function flowQw(): Promise<void> {
 //     failure comes back in words a person can read.
 // The button itself is client code and the suite drives no browser - said here, not hidden.
 //
-// And the AI labor range (lib/labor-estimate): "2.5 - 4.0 hours" starts at 3.25, not
+// And the AI labor range (lib/labor-estimate): "2.5 - 4.0 hours" starts at 3.3 (tenths), not
 // the 2.5 it used to take, and a QuickWrench save stores the line marked ESTIMATED with
 // the range it came from.
 
@@ -566,17 +566,17 @@ async function flowUr(): Promise<void> {
 
 // ── Lp: a labor card pre-fills Hours (billed) - range midpoint, single as is ──
 //
-// Brock, Nov 8: a card with a field RANGE pre-fills the midpoint to the quarter hour
+// Brock, Nov 8: a card with a field RANGE pre-fills the midpoint - to the TENTH of an hour since Dec 2026, the quarter hour before
 // (the same rangeMidpoint the AI ranges use), a single field value pre-fills as is, and
 // a card with only shop time pre-fills NOTHING (shop time is reference; "Bill shop time"
 // is the button). Checked on fixed shapes and on every real card the owner can pick.
 async function flowLp(): Promise<void> {
   const F = 'Lp labor pre-fill'
   const cases: Array<[number | null, number | null, string]> = [
-    [2, 3, '2.5'], [2.5, 3.25, '3'], [2, null, '2'], [2, 2, '2'], [1.75, null, '1.75'], [0, null, ''], [null, 3, ''],
+    [2, 3, '2.5'], [2.5, 3.25, '2.9'], [2, null, '2'], [2, 2, '2'], [1.75, null, '1.75'], [0, null, ''], [null, 3, ''],
   ]
   const wrong = cases.filter(([lo, hi, want]) => cardBilledPrefill(lo, hi).value !== want)
-  record(F, 'range -> midpoint to the quarter hour; single -> itself; no field time -> blank',
+  record(F, 'range -> midpoint to the tenth of an hour; single -> itself; no field time -> blank',
     wrong.length === 0, wrong.length ? wrong.map(([l, h, w]) => `(${l}, ${h}) -> "${cardBilledPrefill(l, h).value}" want "${w}"`).join('; ') : `${cases.length} shapes`)
 
   // Real rows, through the route the picker reads - the fields it hands the form.
@@ -596,7 +596,7 @@ async function flowLp(): Promise<void> {
     const v = cardBilledPrefill(i.mobile_hours as number | null, i.mobile_hours_high as number | null).value
     const ok = k === 'shop' ? v === ''
       : k === 'single' ? Number(v) === lo
-      : Number(v) >= lo && Number(v) <= hi && Number(v) === Math.round(((lo + hi) / 2) * 4) / 4
+      : Number(v) >= lo && Number(v) <= hi && Number(v) === Math.round(((lo + hi) / 2 + Number.EPSILON) * 10) / 10
     if (!ok) bad.push(`${String(i.description)} (${i.mobile_hours}-${i.mobile_hours_high}) -> "${v}"`)
   }
   record(F, 'every real card pre-fills by its shape, never from shop time', bad.length === 0,
@@ -1138,10 +1138,10 @@ async function flowSd(): Promise<void> {
   // 4. The AI labor range.
   const F2 = 'Sd labor estimate'
   const e = parseLaborEstimate('2.5 - 4.0 hours mobile labor')
-  record(F2, '"2.5 - 4.0 hours" starts at the midpoint 3.25, not the low end 2.5', e?.suggested === 3.25 && e.low === 2.5 && e.high === 4,
+  record(F2, '"2.5 - 4.0 hours" starts at the midpoint 3.3 (3.25 in tenths), not the low end 2.5', e?.suggested === 3.3 && e.low === 2.5 && e.high === 4,
     JSON.stringify(e))
   record(F2, 'and is labelled with the range it came from', !!e && estimateLabel(e) === 'estimated 2.5-4.0 hours', e ? estimateLabel(e) : 'null')
-  const forms: Array<[string, number | null]> = [['2.5 to 4.0 hours', 3.25], ['1.0–1.5 hrs', 1.25], ['3 hours', 3], ['1.5-2.0 hours (book 1.2)', 1.75], ['see a shop', null]]
+  const forms: Array<[string, number | null]> = [['2.5 to 4.0 hours', 3.3], ['1.0–1.5 hrs', 1.3], ['3 hours', 3], ['1.5-2.0 hours (book 1.2)', 1.8], ['see a shop', null]]
   const got = forms.map(([t]) => parseLaborEstimate(t)?.suggested ?? null)
   record(F2, 'to/dash/en-dash ranges, a single figure, and no figure at all', got.every((g, k) => g === forms[k][1]), JSON.stringify(got))
 
@@ -1166,9 +1166,9 @@ async function flowSd(): Promise<void> {
   // Stored LD lines carry no 'kind': a labor line is the one whose description starts 'Labor'.
   const labor = ((q?.line_items ?? []) as Array<Record<string, unknown>>).find(l => String(l.description ?? '').startsWith('Labor'))
   const est = labor?.labor_estimate as Record<string, unknown> | undefined
-  record(F2, 'the labor line bills 3.25 h, not 2.5 h', Number(labor?.quantity) === 3.25 && r2(Number(q?.labor_subtotal)) === r2(3.25 * d.laborRate),
+  record(F2, 'the labor line bills 3.3 h, not 2.5 h', Number(labor?.quantity) === 3.3 && r2(Number(q?.labor_subtotal)) === r2(3.3 * d.laborRate),
     `${labor?.quantity} h, labor ${usd(q?.labor_subtotal)} at ${usd(d.laborRate)}/h`)
-  record(F2, 'and is stored marked ESTIMATED with its range', !!est && est.source === 'ai' && Number(est.low) === 2.5 && Number(est.high) === 4 && Number(est.suggested) === 3.25,
+  record(F2, 'and is stored marked ESTIMATED with its range', !!est && est.source === 'ai' && Number(est.low) === 2.5 && Number(est.high) === 4 && Number(est.suggested) === 3.3,
     JSON.stringify(est ?? null))
 }
 

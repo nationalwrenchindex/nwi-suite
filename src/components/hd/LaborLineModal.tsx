@@ -202,7 +202,7 @@ export default function LaborLineModal({
     setLaborDesc(i.description)
     setLaborBookMin(bookOk ? String(book) : '')
     setLaborBookMax(bookOk ? (bookHi || String(book)) : '')
-    // A field RANGE pre-fills its MIDPOINT, to the quarter hour (cardBilledPrefill).
+    // A field RANGE pre-fills its MIDPOINT, to the tenth of an hour (cardBilledPrefill).
     const pre = cardBilledPrefill(i.mobile_hours, i.mobile_hours_high)
     setLaborRange(false)
     setLaborMobileMin(pre.value); setLaborMobileMax(pre.value)
@@ -501,7 +501,7 @@ export default function LaborLineModal({
               <input
                 type="number"
                 min={0}
-                step={0.25}
+                step={0.1}
                 value={laborMobileMin}
                 onChange={e => {
                   const v = e.target.value
@@ -518,7 +518,7 @@ export default function LaborLineModal({
                   <input
                     type="number"
                     min={0}
-                    step={0.25}
+                    step={0.1}
                     value={laborMobileMax}
                     onChange={e => setLaborMobileMax(e.target.value)}
                     style={{ ...dInp, textAlign: 'center', maxWidth: 110 }}

@@ -158,7 +158,7 @@ function stripStepNumber(step: string): string {
 }
 
 // The hours a DTC result starts the quote at. A range starts at its MIDPOINT to the
-// quarter hour (lib/labor-estimate). This used to take the first number, so
+// tenth of an hour (lib/labor-estimate). This used to take the first number, so
 // "2.5 - 4.0 hours" silently quoted 2.5. With no number at all it still falls back to
 // 1.5h, unmarked, as before (reported, not changed: Nov 8, 2026).
 export function startingHours(laborEstimate: string): { hours: number; estimate: LaborEstimate | null } {
@@ -474,7 +474,7 @@ function DTCPanel({ vehicle, onAddDTCJob }: {
               <input
                 id="dtc-labor-hours"
                 data-testid="dtc-labor-hours"
-                type="number" min={0} step={0.25} inputMode="decimal"
+                type="number" min={0} step={0.1} inputMode="decimal"
                 value={hoursText}
                 onChange={e => setHoursText(e.target.value)}
                 className="w-20 text-right text-white rounded px-2 py-1.5 outline-none"

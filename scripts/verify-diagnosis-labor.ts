@@ -10,7 +10,10 @@
 // (src/app/api/hd/quickwrench/route.ts). The "1.5-3.0 hours plus a 1.0 hour diagnostic
 // fee" case is the one Brock reported from a 2018 Cascadia, Dec 2026.
 
-import { parseDiagnosisLabor, toTenthHour, tenthsMidpoint } from '../src/lib/labor-estimate'
+import {
+  parseDiagnosisLabor, parseLaborEstimate, rangeMidpoint, readLaborEstimate, toTenthHour, tenthsMidpoint,
+} from '../src/lib/labor-estimate'
+import { cardBilledPrefill } from '../src/lib/hd/labor-library'
 import { TRUCK_SYSTEM_PROMPT } from '../src/lib/hd/truck-diagnostic'
 
 let failures = 0
@@ -79,6 +82,16 @@ check('no "$[rate]/hr" line', !TRUCK_SYSTEM_PROMPT.includes('$[rate]') && !TRUCK
 check('states the hours-only rule', TRUCK_SYSTEM_PROMPT.includes('NEVER STATE A LABOR RATE OR A DOLLAR AMOUNT'))
 check('keeps the "Estimated Labor: [time range] hours" line the parser reads',
   TRUCK_SYSTEM_PROMPT.includes('Estimated Labor: [time range] hours'))
+
+console.log('\nTenths everywhere (the shared range rule, LD and HD)')
+{
+  check('rangeMidpoint is tenths: 2.5-4.0 -> 3.3', rangeMidpoint(2.5, 4) === 3.3, String(rangeMidpoint(2.5, 4)))
+  check('an LD DTC range starts in tenths: "2.5 - 4.0 hours" -> 3.3', parseLaborEstimate('2.5 - 4.0 hours')?.suggested === 3.3)
+  check('a single AI figure is kept to a tenth: "1.15 hours" -> 1.2', parseLaborEstimate('1.15 hours')?.suggested === 1.2)
+  check('the HD labor-card pick pre-fills in tenths: 2.5-3.25 -> "2.9"', cardBilledPrefill(2.5, 3.25).value === '2.9', cardBilledPrefill(2.5, 3.25).value)
+  check('a saved estimate keeps the figure it was saved at (never re-rounded)',
+    readLaborEstimate({ low: 2.5, high: 4, suggested: 3.25 })?.suggested === 3.25)
+}
 
 console.log(`\n${passes} passed, ${failures} failed`)
 if (failures) process.exit(1)
