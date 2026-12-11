@@ -35,6 +35,7 @@ import ServiceCallField from '@/components/shared/ServiceCallField'
 import DocumentTotals from '@/components/shared/DocumentTotals'
 import OdometerField from '@/components/shared/OdometerField'
 import { hasOdometerColumn, odometerBody, odometerText } from '@/lib/odometer'
+import { saveThen } from '@/lib/save-before-acting'
 
 export default function WorkOrderForm({
   workOrder,
@@ -221,21 +222,33 @@ export default function WorkOrderForm({
     }
   }
 
-  async function save() {
+  // ── SAVE BEFORE ACTING ──────────────────────────────────────────────────────
+  //
+  // THE BUG THIS FIXES (Dec 11, 2026, WO-2026-0003): the tech deleted the parts the
+  // customer declined, then pressed Mark In Progress, Mark Complete and Create Invoice
+  // without pressing Save. Those buttons act on the STORED row, and router.refresh()
+  // keeps this form's state, so the screen went on showing the parts as deleted while
+  // the database still held every line from the quote. The invoice was built, as it
+  // should be, from the stored work order: the quote's lines and total, and none of
+  // the typed description. Then the work order locked to that invoice.
+  //
+  // So every action that moves the job forward saves what is on screen first, and does
+  // not move it if the save fails. Returns whether the screen is now what is stored.
+  async function persist(): Promise<boolean> {
     const v = owns
       ? validateLines({ items, laborHours, laborRate, grandTotal: withExtras.grandTotal })
       : null
-    if (v) { setErr(v); return }
-    if (owns && docMoney.discountError) { setErr(docMoney.discountError); return }
-    if (!customerId)                   { setErr('Pick or create a customer.'); return }
-    if (!vehicleId && !unitLabel.trim()) { setErr('Pick a vehicle or describe the unit.'); return }
-    if (!jobDesc.trim())                { setErr('A job description is required.'); return }
-    if (isNew && !mode)                 { setErr('Choose how this job is priced first.'); return }
+    if (v) { setErr(v); return false }
+    if (owns && docMoney.discountError) { setErr(docMoney.discountError); return false }
+    if (!customerId)                   { setErr('Pick or create a customer.'); return false }
+    if (!vehicleId && !unitLabel.trim()) { setErr('Pick a vehicle or describe the unit.'); return false }
+    if (!jobDesc.trim())                { setErr('A job description is required.'); return false }
+    if (isNew && !mode)                 { setErr('Choose how this job is priced first.'); return false }
     // A work order records its extras when it is written, and the server sync now bills
     // exactly what it recorded (lib/segments/parent-extras). Saving before the shop's
     // settings arrive would record "no extras" for good, so wait for them.
-    if (!extrasLoaded)                  { setErr('Your shop settings are still loading. Try again in a moment.'); return }
-    if (isNew && !callState.loaded)     { setErr('Your shop settings are still loading. Try again in a moment.'); return }
+    if (!extrasLoaded)                  { setErr('Your shop settings are still loading. Try again in a moment.'); return false }
+    if (isNew && !callState.loaded)     { setErr('Your shop settings are still loading. Try again in a moment.'); return false }
 
     setErr(null); setSaving(true)
     try {
@@ -247,15 +260,27 @@ export default function WorkOrderForm({
       const d = await res.json()
       if (!res.ok) throw new Error(d.error ?? 'Save failed')
       if (isNew) router.push(`/work-orders/${d.work_order.id}`)
-      else { flash('Saved.'); router.refresh() }
+      setSaving(false)
+      return true
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Save failed')
     }
     setSaving(false)
+    return false
   }
 
+  async function save() {
+    if (await persist() && !isNew) { flash('Saved.'); router.refresh() }
+  }
+
+  // What is on screen is stored first (persist above, lib/save-before-acting). On a
+  // failed save the status does not move and no invoice is built, and the save's own
+  // error is what the tech reads.
+  const moveTo        = (to: WorkOrderStatus, notify: boolean) => saveThen(persist, () => moveStored(to, notify))
+  const createInvoice = () => saveThen(persist, convertStored)
+
   // notify=false is the quiet path for a tech correcting their own misclick.
-  async function moveTo(to: WorkOrderStatus, notify: boolean) {
+  async function moveStored(to: WorkOrderStatus, notify: boolean) {
     setBusy(true); setErr(null)
     try {
       const res = await fetch(`/api/work-orders/${workOrder!.id}/status`, {
@@ -274,7 +299,9 @@ export default function WorkOrderForm({
     setBusy(false)
   }
 
-  async function createInvoice() {
+  // The invoice is built from the STORED work order - which is why the screen is stored
+  // first. Without that, lines deleted here and never saved came back on the invoice.
+  async function convertStored() {
     setBusy(true); setErr(null)
     try {
       const res = await fetch(`/api/work-orders/${workOrder!.id}/convert`, { method: 'POST' })
@@ -540,7 +567,7 @@ export default function WorkOrderForm({
           {!isNew && next && (
             <button
               onClick={() => moveTo(next, true)}
-              disabled={busy}
+              disabled={busy || saving}
               className="px-5 py-3 rounded-lg border border-white/15 text-white/70 hover:text-white hover:border-white/30 text-sm font-semibold transition-colors disabled:opacity-50"
             >
               Mark {STATUS_META[next].label}
@@ -550,7 +577,7 @@ export default function WorkOrderForm({
           {!isNew && next && (
             <button
               onClick={() => moveTo(next, false)}
-              disabled={busy}
+              disabled={busy || saving}
               title="Change the status without texting the customer"
               className="text-xs text-white/35 hover:text-white/70 transition-colors disabled:opacity-50"
             >
@@ -561,7 +588,7 @@ export default function WorkOrderForm({
           {!isNew && status === 'complete' && (
             <button
               onClick={createInvoice}
-              disabled={busy}
+              disabled={busy || saving}
               className="px-5 py-3 rounded-lg bg-blue hover:bg-blue-hover text-white text-sm font-semibold transition-colors disabled:opacity-50"
             >
               Create Invoice
