@@ -41,9 +41,32 @@ export function isMissingJobsSchema(error: unknown): boolean {
   const e = error as { code?: unknown; message?: unknown } | null
   if (!e) return false
   const msg = String(e.message ?? '')
+  // A column 197 adds is NOT 177 missing. Without 197, "Could not find the
+  // 'work_performed' column of 'hd_work_order_jobs'" names the jobs table and would
+  // otherwise read as "no jobs", dropping every job off the work order. That error is
+  // isMissing197Column's, and the caller retries without the column.
+  if (isMissing197Column(error)) return false
   return e.code === '42P01' || e.code === 'PGRST205' || e.code === '42703' || e.code === 'PGRST204'
     ? /hd_work_order_jobs|job_id/.test(msg)
     : false
+}
+
+/** The columns migration 197 adds (work performed, line detail, print procedures). */
+export const MIGRATION_197_COLUMNS = ['detail', 'work_performed', 'job_work_performed', 'print_procedures'] as const
+
+/**
+ * True when the error is a missing column from migration 197 - 197 not yet applied.
+ * Matched on the column as the error quotes it: PostgREST's "'work_performed' column",
+ * Postgres's `column "detail"` or `hd_work_order_line_items.detail`. Optionally for one
+ * column only.
+ */
+export function isMissing197Column(error: unknown, column?: typeof MIGRATION_197_COLUMNS[number]): boolean {
+  const e = error as { code?: unknown; message?: unknown } | null
+  if (!e) return false
+  if (!(e.code === '42703' || e.code === 'PGRST204')) return false
+  const cols = column ? [column] : MIGRATION_197_COLUMNS
+  const msg = String(e.message ?? '')
+  return cols.some(c => new RegExp(`['".]${c}\\b`).test(msg))
 }
 
 /** One job's slice of an invoice: its heading, its lines, and their sum. */
