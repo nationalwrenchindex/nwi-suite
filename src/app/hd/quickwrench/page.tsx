@@ -18,6 +18,7 @@ import SaveDiagnosticToDocument, { type SnapshotMeta } from '@/components/hd/Sav
 import type { SnapshotTool } from '@/lib/hd/diagnostic-snapshots'
 import { parseDiagnosisLabor, tenthsMidpoint, type LaborEstimate as StatedLabor } from '@/lib/labor-estimate'
 import { parseAnalysis, safetyBlocksFor, stripLaborLines, type SafetyBlock } from '@/lib/hd/qw-analysis'
+import { FMI_CODES, FMI_MIN, FMI_MAX } from '@/lib/hd/fmi-codes'
 
 // Best-effort parse of the Parts Manager result text into structured parts for
 // delivery. Each meaningful line → { name, oem } with any part-number token pulled out.
@@ -127,24 +128,7 @@ const ENGINE_MODELS: Record<string, string[]> = {
   'Caterpillar':    ['C12', 'C13', 'C15', 'C18', '3406E'],
 }
 
-const FMI_CODES = [
-  { fmi:  0, desc: 'Data valid but above normal operational range' },
-  { fmi:  1, desc: 'Data valid but below normal operational range' },
-  { fmi:  2, desc: 'Data erratic, intermittent, or incorrect' },
-  { fmi:  3, desc: 'Voltage above normal or shorted to high source' },
-  { fmi:  4, desc: 'Voltage below normal or shorted to low source' },
-  { fmi:  5, desc: 'Current below normal or open circuit' },
-  { fmi:  6, desc: 'Current above normal or grounded circuit' },
-  { fmi:  7, desc: 'Mechanical system not responding or out of adjustment' },
-  { fmi:  8, desc: 'Abnormal frequency, pulse width, or period' },
-  { fmi:  9, desc: 'Abnormal update rate' },
-  { fmi: 10, desc: 'Abnormal rate of change' },
-  { fmi: 11, desc: 'Root cause not known' },
-  { fmi: 12, desc: 'Bad intelligent device or component' },
-  { fmi: 13, desc: 'Out of calibration' },
-  { fmi: 14, desc: 'Special instructions' },
-  { fmi: 15, desc: 'Reserved for future assignment' },
-]
+// FMI_CODES (0-31) lives in lib/hd/fmi-codes.
 
 type Manufacturer     = 'Thermo King' | 'Carrier Transicold'
 type UnitType         = 'truck' | 'trailer'
@@ -3714,9 +3698,9 @@ export default function HDQuickWrenchPage() {
                     type="number"
                     value={fmi}
                     onChange={e => setFmi(e.target.value)}
-                    placeholder="0–15"
-                    min="0"
-                    max="15"
+                    placeholder={`${FMI_MIN}–${FMI_MAX}`}
+                    min={FMI_MIN}
+                    max={FMI_MAX}
                     className="w-full px-3 py-2.5 rounded-lg text-sm text-white placeholder-white/20"
                     style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)' }}
                   />
