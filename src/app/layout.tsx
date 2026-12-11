@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next'
 import { Barlow, Barlow_Condensed } from 'next/font/google'
 import InstallPrompt from '@/components/pwa/InstallPrompt'
 import ServiceWorkerRegistrar from '@/components/pwa/ServiceWorkerRegistrar'
+import SelectNumberOnFocus from '@/components/shared/SelectNumberOnFocus'
 import './globals.css'
 
 const barlow = Barlow({
@@ -86,6 +87,7 @@ export default function RootLayout({
         {children}
         <ServiceWorkerRegistrar />
         <InstallPrompt />
+        <SelectNumberOnFocus />
       </body>
     </html>
   )
