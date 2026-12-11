@@ -850,8 +850,11 @@ interface RepairItem {
   category:               string | null
   applies_to:             string
   mobile_hours:           number | null
-  mobile_hours_max?:      number | null   // not in hd_repair_items today; optional so a range shows if ever added
+  /** The top of a ranged card (166). NULL = a single value. The column is _high, not _max. */
+  mobile_hours_high?:     number | null
   shop_hours:             number | null
+  /** 166: what kind of equipment the card is for. NULL = general, shown on every tab. */
+  equipment_type?:        string | null
   requires_refrigeration: boolean
   refrigeration_service:  string | null
   refrigeration_hours:    number | null
@@ -859,16 +862,23 @@ interface RepairItem {
   is_master:              boolean
 }
 
-// Best-effort map of a diagnostic result to a repair-item category. Returns null
-// (no filter → show all) when nothing matches, so relevant repairs are never hidden.
+// Best-effort map of a REEFER diagnostic result to a repair-item category. Returns
+// null (no category filter) when nothing matches, so relevant repairs are never hidden.
+//
+// REEFER TAB ONLY. On the truck tab it matched "high pressure" (fuel pump), "charge"
+// (charge air), "compressor" (air compressor) and the EPA 608 safety boilerplate, and
+// offered refrigeration jobs for an engine diagnosis. The truck and trailer tabs now
+// filter by equipment_type alone. Here the refrigeration test runs LAST, so a reefer
+// answer that names a specific system (a contactor, a fuel solenoid, a sensor) is not
+// pulled into refrigeration by a passing mention of the refrigerant circuit.
 function guessRepairCategory(text: string): string | null {
   const t = (text || '').toLowerCase()
-  if (/refrigerant|compressor|discharge pressure|suction|evacuat|drier|\bcharge\b|r-404|r-452|epa\s?608|3-way valve|\betv\b|pump down|high pressure/.test(t)) return 'refrigeration'
   if (/\bmotor\b|contactor|alternator|\brelay\b|\bsolenoid\b|\bvac\b|energized|electrical|voltage/.test(t)) return 'electrical'
   if (/\bfuel\b|injector/.test(t)) return 'fuel'
   if (/\bsensor\b|thermistor|probe/.test(t)) return 'sensors'
   if (/\begr\b|coolant|head gasket/.test(t)) return 'engine'
   if (/\bbelt\b|clutch|bearing/.test(t)) return 'mechanical'
+  if (/refrigerant|compressor|discharge pressure|suction|evacuat|drier|\bcharge\b|r-404|r-452|epa\s?608|3-way valve|\betv\b|pump down|high pressure/.test(t)) return 'refrigeration'
   return null
 }
 
@@ -878,7 +888,7 @@ function guessRepairCategory(text: string): string | null {
 function mobileHoursLabel(item: RepairItem): string {
   const min = item.mobile_hours
   if (min == null || min === 0) return ''
-  const max = item.mobile_hours_max
+  const max = item.mobile_hours_high
   const base = (max != null && max !== min) ? `${min}-${max} hrs mobile` : `${min} hrs mobile`
   return item.requires_refrigeration ? `${base} + refrigeration service` : base
 }
@@ -1583,7 +1593,7 @@ export default function HDQuickWrenchPage() {
       setAlarmPattern(null)
       setDisclaimer(null)
       setAnalysis(saved.analysis)
-      loadRepairItems(guessRepairCategory(saved.analysis))
+      loadRepairItems(guessRepairCategory(saved.analysis), 'reefer')
     } else if (saved.tab === 'truck') {
       // Same rule as the brand buttons: a new brand clears the engine model.
       if (saved.manufacturer !== truckBrand) {
@@ -1593,7 +1603,7 @@ export default function HDQuickWrenchPage() {
       setTruckError(null)
       setTruckDisclaimer(TRUCK_DISCLAIMER)
       setTruckAnalysis(saved.analysis)
-      loadRepairItems(guessRepairCategory(saved.analysis))
+      loadRepairItems(null, 'truck')
     } else {
       setElecError(null)
       setElecAnalysis(saved.analysis)
@@ -1826,7 +1836,7 @@ export default function HDQuickWrenchPage() {
 
       const reeferAnalysis = typeof json.analysis === 'string' ? json.analysis : null
       setAnalysis(reeferAnalysis)
-      if (reeferAnalysis) loadRepairItems(guessRepairCategory(reeferAnalysis))
+      if (reeferAnalysis) loadRepairItems(guessRepairCategory(reeferAnalysis), 'reefer')
       if (reeferAnalysis) {
         try {
           localStorage.setItem('hd_last_quickwrench_result', JSON.stringify({
@@ -1971,7 +1981,7 @@ export default function HDQuickWrenchPage() {
       acc += decoder.decode()   // flush any trailing bytes
       setTruckAnalysis(acc)
       setTruckDisclaimer(TRUCK_DISCLAIMER)
-      if (acc.trim()) loadRepairItems(guessRepairCategory(acc))
+      if (acc.trim()) loadRepairItems(null, 'truck')
 
       if (acc.trim()) {
         try {
@@ -2317,13 +2327,18 @@ export default function HDQuickWrenchPage() {
   const clearParts = () => { setPartsResult(null); setPartsError(null) }
 
   // ── Suggested Repairs ──
-  async function loadRepairItems(category: string | null) {
+  // `equipment` is the tab the diagnosis came from: the route returns that equipment's
+  // cards plus untyped ones, never another kind's (a truck diagnosis is never offered
+  // reefer work). With few truck or trailer cards in the catalog the list can be short
+  // or empty - an empty list is honest, a list of reefer jobs is not.
+  async function loadRepairItems(category: string | null, equipment: 'reefer' | 'truck' | 'trailer') {
     setRepairLoading(true)
     setRepairItems([])
     setSelectedRepairIds([])
     try {
-      const url = category ? `/api/hd/repair-items?category=${encodeURIComponent(category)}` : '/api/hd/repair-items'
-      const res = await fetch(url)
+      const params = new URLSearchParams({ equipment_type: equipment })
+      if (category) params.set('category', category)
+      const res = await fetch(`/api/hd/repair-items?${params.toString()}`)
       const json = await res.json().catch(() => ({})) as { items?: unknown }
       setRepairItems(Array.isArray(json.items) ? json.items as RepairItem[] : [])
     } catch {

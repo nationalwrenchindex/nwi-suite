@@ -1227,8 +1227,17 @@ interface LibItem {
   labor_code: string | null
   description: string
   mobile_hours: number | string | null
+  /** The top of a ranged card (166). NULL = a single value. */
+  mobile_hours_high?: number | string | null
   shop_hours: number | string | null
   is_master: boolean
+}
+
+/** The top of a card's field-time range, or null when it is a single value. */
+function libHoursHigh(i: LibItem): number | null {
+  const lo = libHours(i)
+  const n = Number(i.mobile_hours_high)
+  return lo != null && i.mobile_hours_high != null && Number.isFinite(n) && n > lo ? n : null
 }
 
 const SUGGESTION_LIMIT = 5
@@ -1346,7 +1355,7 @@ function LaborDescInput({
                 {s.description}
               </span>
               <span className="text-white/30 text-xs shrink-0">
-                {libHours(s) != null ? `${libHours(s)}h` : libShopHours(s) != null ? `shop ${libShopHours(s)}h` : 'no hours'}
+                {libHours(s) != null ? (libHoursHigh(s) != null ? `${libHours(s)}-${libHoursHigh(s)}h` : `${libHours(s)}h`) : libShopHours(s) != null ? `shop ${libShopHours(s)}h` : 'no hours'}
               </span>
             </button>
           ))}
