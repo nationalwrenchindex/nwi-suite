@@ -6,6 +6,9 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import {
   MAX_SEARCH, likeEscape, libraryCategoryFilter, librarySearchFilter, postgrestQuoted,
 } from '@/lib/hd/labor-library'
+import { EQUIPMENT_TYPES } from '@/lib/hd/labor-cards'
+
+const isEquipmentType = (v: string): boolean => EQUIPMENT_TYPES.some(t => t.value === v)
 
 export const dynamic = 'force-dynamic'
 
@@ -42,6 +45,13 @@ async function authed() {
 //                 whether it was trimmed (truncated), so the picker can say so.
 //                 Without a limit every matching row is returned, paged past the
 //                 1,000-row cap.
+//   ?equipment_type= reefer | truck | trailer | ... (EQUIPMENT_TYPES) - cards of that
+//                 kind of equipment, PLUS every card with no type at all. Untyped cards
+//                 are the shop's own general rows (dispatch fee, shop supplies, cards
+//                 made before 167) and show on every tab. An unknown value is ignored.
+//                 HD QuickWrench sends its tab, so a truck diagnosis is never offered
+//                 reefer work. Ignored for a Reefer Standalone account, which is
+//                 already held to reefer below.
 //
 // With q, `exact` is the shop's own card named exactly that (ignoring case), if any,
 // for the picker's "You already have a card named this" hint. Display only.
@@ -58,10 +68,13 @@ export async function GET(req: NextRequest) {
   const categories = libraryCategoryFilter((sp.get('categories') ?? '').split(','))
   const limitRaw   = Number(sp.get('limit'))
   const limit      = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, MAX_LIMIT) : null
+  const eqRaw      = sp.get('equipment_type')?.trim() ?? ''
+  const equipment  = isEquipmentType(eqRaw) ? eqRaw : null
 
   const build = (count?: 'exact') => {
     let query = supabase.from('hd_repair_items').select(COLS, count ? { count } : undefined).eq('active', true)
     if (a.reeferOnly) query = query.eq('equipment_type', 'reefer')
+    else if (equipment) query = query.or(`equipment_type.eq.${equipment},equipment_type.is.null`)
     if (category)   query = query.eq('category', category)
     if (categories) query = query.or(categories)
     if (q)          query = query.or(librarySearchFilter(q))

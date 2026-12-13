@@ -19,7 +19,7 @@ import type {
 import { money } from '@/lib/format'
 import { splitCustomerName } from '@/lib/customer-name'
 import { enrichParts } from '@/lib/quickwrench-parts'
-import { estimateLabel, readLaborEstimate } from '@/lib/labor-estimate'
+import { estimateLabel, readLaborEstimate, tenthsMidpoint } from '@/lib/labor-estimate'
 
 // ─── Job catalog ──────────────────────────────────────────────────────────────
 
@@ -1227,8 +1227,23 @@ interface LibItem {
   labor_code: string | null
   description: string
   mobile_hours: number | string | null
+  /** The top of a ranged card (166). NULL = a single value. */
+  mobile_hours_high?: number | string | null
   shop_hours: number | string | null
   is_master: boolean
+}
+
+/** The top of a card's field-time range, or null when it is a single value. */
+function libHoursHigh(i: LibItem): number | null {
+  const lo = libHours(i)
+  const n = Number(i.mobile_hours_high)
+  return lo != null && i.mobile_hours_high != null && Number.isFinite(n) && n > lo ? n : null
+}
+
+/** The hours a pick BILLS: a ranged card's midpoint in tenths, else its field time. */
+function libBilledHours(i: LibItem): number | null {
+  const lo = libHours(i), hi = libHoursHigh(i)
+  return lo != null && hi != null ? tenthsMidpoint(lo, hi) : lo
 }
 
 const SUGGESTION_LIMIT = 5
@@ -1346,7 +1361,7 @@ function LaborDescInput({
                 {s.description}
               </span>
               <span className="text-white/30 text-xs shrink-0">
-                {libHours(s) != null ? `${libHours(s)}h` : libShopHours(s) != null ? `shop ${libShopHours(s)}h` : 'no hours'}
+                {libHours(s) != null ? (libHoursHigh(s) != null ? `${libHours(s)}-${libHoursHigh(s)}h` : `${libHours(s)}h`) : libShopHours(s) != null ? `shop ${libShopHours(s)}h` : 'no hours'}
               </span>
             </button>
           ))}
@@ -1783,7 +1798,7 @@ export function QuoteTab({
                       onPick={item => {
                         onLaborDescChange(b.key, item.description)
                         // No field time: the hours go blank (0), never a guessed figure.
-                        onLaborHoursChange(b.key, libHours(item) ?? 0)
+                        onLaborHoursChange(b.key, libBilledHours(item) ?? 0)
                         pickLibraryItem(b.key, item)
                       }}
                     />
@@ -1847,7 +1862,7 @@ export function QuoteTab({
                     <div className="flex items-center gap-1.5">
                       <span className="text-white/50 text-xs">Labor</span>
                       <input
-                        type="number" min={0.25} step={0.25}
+                        type="number" min={0.1} step={0.1}
                         value={b.laborHrs || ''}
                         placeholder="hrs"
                         onChange={e => onLaborHoursChange(b.key, Number(e.target.value) || 0)}
@@ -1882,7 +1897,7 @@ export function QuoteTab({
                     onText={v => updateExtraLabor(line.id, { description: v })}
                     onPick={item => {
                       // No field time: the hours go blank (0), never a guessed figure.
-                      updateExtraLabor(line.id, { description: item.description, hours: libHours(item) ?? 0 })
+                      updateExtraLabor(line.id, { description: item.description, hours: libBilledHours(item) ?? 0 })
                       pickLibraryItem(line.id, item)
                     }}
                   />
@@ -1890,7 +1905,7 @@ export function QuoteTab({
                     onSave={() => saveLaborToLibrary(line.id, line.description, line.hours)} />
                 </div>
                 <input
-                  type="number" min={0} step={0.25}
+                  type="number" min={0} step={0.1}
                   value={line.hours || ''}
                   placeholder="hrs"
                   onChange={e => updateExtraLabor(line.id, { hours: Number(e.target.value) || 0 })}

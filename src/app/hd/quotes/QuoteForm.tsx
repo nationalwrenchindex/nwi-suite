@@ -32,6 +32,8 @@ import { deliverHDDocument, hasDeliveryTarget } from '@/lib/hd/deliver-document'
 import { ReadingBox } from '@/components/hd/WorkOrderUnitHours'
 import { lastKnownHours } from '@/lib/hd/unit-hours'
 import { readHandoffCustomer } from '@/lib/hd/qw-handoff'
+import { estimateLabel, readLaborEstimate, type LaborEstimate } from '@/lib/labor-estimate'
+import { parseAnalysis, stripLaborLines } from '@/lib/hd/qw-analysis'
 import {
   DiscountEditor, draftFrom, discountFromDraft, type DiscountDraft,
 } from '@/components/shared/DiscountEditor'
@@ -72,6 +74,9 @@ interface LineItem {
   /** The labor card this line came from (hd_repair_items.id), while it still has the
    *  card's name. Carried to the work order on approval (migration 187). */
   repair_item_id?: string
+  /** The AI's stated range these hours started from (QuickWrench): the line reads
+   *  ESTIMATED. Stored in the quote's line_items JSONB; never in the customer's copy. */
+  labor_estimate?: LaborEstimate
 }
 
 /** A labor line priced at a rate: its hours times the rate, low and high. */
@@ -486,6 +491,8 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
           description: string
           book_hours: number; book_hours_max: number
           mobile_hours: number; mobile_hours_max: number
+          /** The AI's stated range behind the hours (HD QuickWrench, lib/labor-estimate). */
+          labor_estimate?: unknown
         }>
       }
       // QuickWrench sends the tech's configured rate. A hand-off without one (the
@@ -543,20 +550,24 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
         labor_rate: rate,
       }))
       if (prefill.lineItems?.length) {
-        setLineItems(prefill.lineItems.map(li => ({
-          id:                     crypto.randomUUID(),
-          type:                   'labor' as const,
-          description:            li.description,
-          book_hours:             li.book_hours,
-          book_hours_max:         li.book_hours_max,
-          mobile_hours:           li.mobile_hours,
-          mobile_hours_max:       li.mobile_hours_max,
-          requires_refrigeration: false,
-          recharge_added:         false,
-          part_number: '', quantity: 0, unit_cost: 0,
-          amount:     parseFloat((li.mobile_hours     * rate).toFixed(2)),
-          amount_max: parseFloat((li.mobile_hours_max * rate).toFixed(2)),
-        })))
+        setLineItems(prefill.lineItems.map(li => {
+          const estimate = readLaborEstimate(li.labor_estimate)
+          return {
+            id:                     crypto.randomUUID(),
+            type:                   'labor' as const,
+            description:            li.description,
+            book_hours:             li.book_hours,
+            book_hours_max:         li.book_hours_max,
+            mobile_hours:           li.mobile_hours,
+            mobile_hours_max:       li.mobile_hours_max,
+            requires_refrigeration: false,
+            recharge_added:         false,
+            part_number: '', quantity: 0, unit_cost: 0,
+            amount:     parseFloat((li.mobile_hours     * rate).toFixed(2)),
+            amount_max: parseFloat((li.mobile_hours_max * rate).toFixed(2)),
+            ...(estimate ? { labor_estimate: estimate } : {}),
+          }
+        }))
       }
     } catch {} })()
   }, [])
@@ -576,7 +587,17 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
         setQwAvailable(false)
         return
       }
-      setForm(f => ({ ...f, diagnosis: stored.analysis }))
+      // COMMON FIX ONLY (Brock, Dec 2026). The diagnosis box prints on the customer's
+      // quote, so it takes the repair the shop is quoting - never the alarm meaning,
+      // the causes, the diagnostic steps or the safety warnings, which are the tech's
+      // and stay on the work order's saved result. Labor lines come out too: the hours
+      // are priced on the labor line, never stated in the write-up.
+      const fix = stripLaborLines(parseAnalysis(stored.analysis).find(sec => sec.key === 'COMMON FIX')?.content ?? '')
+      if (!fix) {
+        setToast('That QuickWrench result has no Common Fix to pull - nothing was changed.')
+        return
+      }
+      setForm(f => ({ ...f, diagnosis: fix }))
       const ts = new Date(stored.timestamp).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
       setQwPulledNote(`Pulled from QuickWrench — ${stored.model ?? ''} at ${ts}`)
     } catch {
@@ -1761,10 +1782,18 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
                         {item.recharge_added && (
                           <span className="block text-xs mt-0.5 ml-7" style={{ color: '#9A3412' }}>+ refrigeration recovery &amp; recharge</span>
                         )}
+                        {/* The AI's stated range behind these hours: ESTIMATED, and where the
+                            number came from (lib/labor-estimate). Shop-only - the customer's
+                            copy is an allowlist that never carries labor_estimate. */}
+                        {item.labor_estimate && (
+                          <span data-testid="hd-quote-labor-estimate" className="block text-xs mt-0.5 ml-7 uppercase tracking-wide" style={{ color: '#9A3412' }}>
+                            {estimateLabel(item.labor_estimate)}
+                          </span>
+                        )}
                       </div>
                       {/* Editable book hours */}
                       <input
-                        type="number" min={0} step={0.25}
+                        type="number" min={0} step={0.1}
                         value={item.book_hours}
                         onChange={e => updateLineHours(item.id, 'book', e.target.value)}
                         className="hidden md:block"
@@ -1773,7 +1802,7 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
                       />
                       {/* Editable mobile hours */}
                       <input
-                        type="number" min={0} step={0.25}
+                        type="number" min={0} step={0.1}
                         value={item.mobile_hours}
                         onChange={e => updateLineHours(item.id, 'mobile', e.target.value)}
                         style={{ ...lineInp, textAlign: 'right' }}

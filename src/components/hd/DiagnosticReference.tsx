@@ -6,7 +6,8 @@
 // READ ONLY. Opening a panel changes nothing - no status, no save, no reopen - so it
 // works the same on a draft, a sent quote, a finalised work order or an invoiced one.
 //
-// INTERNAL ONLY. Rendered by the shop's own quote and work order view pages, never by
+// INTERNAL ONLY. Rendered by the shop's own quote, work order and invoice view pages (the
+// invoice reads its work order's snapshots through work_order_id), never by
 // the customer's approval page, the invoice pay page, the PDF or the fleet portal, and
 // hidden when the shop prints its own view.
 

@@ -16,6 +16,9 @@ import { money } from '@/lib/format'
 import { textTone, tint, ON_FILL } from '@/lib/hd/text-tone'
 import SaveDiagnosticToDocument, { type SnapshotMeta } from '@/components/hd/SaveDiagnosticToDocument'
 import type { SnapshotTool } from '@/lib/hd/diagnostic-snapshots'
+import { parseDiagnosisLabor, tenthsMidpoint, type LaborEstimate as StatedLabor } from '@/lib/labor-estimate'
+import { parseAnalysis, safetyBlocksFor, stripLaborLines, type SafetyBlock } from '@/lib/hd/qw-analysis'
+import { FMI_CODES, FMI_MIN, FMI_MAX } from '@/lib/hd/fmi-codes'
 
 // Best-effort parse of the Parts Manager result text into structured parts for
 // delivery. Each meaningful line → { name, oem } with any part-number token pulled out.
@@ -125,24 +128,7 @@ const ENGINE_MODELS: Record<string, string[]> = {
   'Caterpillar':    ['C12', 'C13', 'C15', 'C18', '3406E'],
 }
 
-const FMI_CODES = [
-  { fmi:  0, desc: 'Data valid but above normal operational range' },
-  { fmi:  1, desc: 'Data valid but below normal operational range' },
-  { fmi:  2, desc: 'Data erratic, intermittent, or incorrect' },
-  { fmi:  3, desc: 'Voltage above normal or shorted to high source' },
-  { fmi:  4, desc: 'Voltage below normal or shorted to low source' },
-  { fmi:  5, desc: 'Current below normal or open circuit' },
-  { fmi:  6, desc: 'Current above normal or grounded circuit' },
-  { fmi:  7, desc: 'Mechanical system not responding or out of adjustment' },
-  { fmi:  8, desc: 'Abnormal frequency, pulse width, or period' },
-  { fmi:  9, desc: 'Abnormal update rate' },
-  { fmi: 10, desc: 'Abnormal rate of change' },
-  { fmi: 11, desc: 'Root cause not known' },
-  { fmi: 12, desc: 'Bad intelligent device or component' },
-  { fmi: 13, desc: 'Out of calibration' },
-  { fmi: 14, desc: 'Special instructions' },
-  { fmi: 15, desc: 'Reserved for future assignment' },
-]
+// FMI_CODES (0-31) lives in lib/hd/fmi-codes.
 
 type Manufacturer     = 'Thermo King' | 'Carrier Transicold'
 type UnitType         = 'truck' | 'trailer'
@@ -332,24 +318,7 @@ function savedAgo(savedAt: number): string {
   return `${hrs} hr${hrs === 1 ? '' : 's'} ago`
 }
 
-function parseAnalysis(text: string): Array<{ key: SectionKey; content: string }> {
-  const keys = SECTION_DEFS.map(s => s.key)
-  const escapedKeys = keys.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-  const headerRe = new RegExp(`(${escapedKeys.join('|')}):`, 'g')
-
-  const positions: Array<{ key: SectionKey; contentStart: number; headerStart: number }> = []
-  let m
-  while ((m = headerRe.exec(text)) !== null) {
-    positions.push({ key: m[1] as SectionKey, headerStart: m.index, contentStart: m.index + m[0].length })
-  }
-
-  return positions
-    .map((pos, i) => ({
-      key: pos.key,
-      content: text.slice(pos.contentStart, positions[i + 1]?.headerStart ?? text.length).trim(),
-    }))
-    .filter(s => s.content && s.content.toLowerCase() !== 'none.' && s.content.toLowerCase() !== 'none')
-}
+// parseAnalysis lives in lib/hd/qw-analysis (shared with the work order safety banner).
 
 // Strip any leading list numbering a source line already carries ("1. ", "2. ",
 // or a doubled "1. 1. ") so a renderer that adds its own number never produces
@@ -604,95 +573,8 @@ function ManifoldGauge({
   )
 }
 
-// ─── Safety-first hazard detection ────────────────────────────────────────────
-// SAFETY-CRITICAL: hazard warnings must render at the TOP of every result —
-// fresh OR cached — before anything else. We detect the hazard categories below
-// from the diagnostic text; electrical hazards render NWI orange, all others
-// bright red. A tech's life depends on seeing this before they touch anything.
-
-const HAZARD_PATTERNS = {
-  highVoltageAC:     /\bVAC\b|\b3[\s-]?phase\b|three[\s-]?phase|\b230\s?V\b|\b460\s?V\b|high voltage|\bAC power\b/i,
-  refrigerant:       /refrigerant recovery|recover(?:ing|y)?\s+refrigerant|EPA\s?608|recovery required|open(?:ing)?\s+the\s+system|refrigerant line/i,
-  highPressure:      /high pressure|discharge pressure|refrigerant pressure|pressurized/i,
-  runningEngine:     /engine running|running engine|live engine|rotating component|engine is running|with the engine running/i,
-  generalElectrical: /shore power|contactor|energized|\b3[\s-]?phase\b|high voltage/i,
-}
-
-// Returns whether ANY hazard is present, and whether it is an electrical hazard
-// (which controls the alert color: orange for electrical, red otherwise).
-function detectHazards(text: string): { any: boolean; electrical: boolean } {
-  const electrical = HAZARD_PATTERNS.highVoltageAC.test(text) || HAZARD_PATTERNS.generalElectrical.test(text)
-  const any =
-    electrical ||
-    HAZARD_PATTERNS.refrigerant.test(text) ||
-    HAZARD_PATTERNS.highPressure.test(text) ||
-    HAZARD_PATTERNS.runningEngine.test(text)
-  return { any, electrical }
-}
-
-const GENERIC_SAFETY = 'THIS REPAIR INVOLVES HAZARDOUS CONDITIONS. Review all safety precautions before beginning work.'
-
-// Procedure-aware electrical classification of a SAFETY WARNINGS section. The
-// danger this fixes: a live electrical diagnostic (motor/voltage/contactor
-// checks) needs the unit RUNNING, so a blanket "turn it off" warning is
-// contradictory. Live testing → ORANGE; unit-off repair → RED; a result that
-// contains BOTH phases renders the live (orange) block first and the repair
-// (red) block second — never a single generic shutdown warning.
-interface SafetyBlock { text: string; label: string; color: string }
-
-const ORANGE_HAZARD = '#FF6600'
-const RED_HAZARD    = '#CC0000'
-const LIVE_LABEL    = '⚠ LIVE ELECTRICAL HAZARD — READ FIRST'
-const OFF_LABEL     = '⚠ ELECTRICAL HAZARD — UNIT MUST BE OFF'
-const GENERIC_ELEC_LABEL = '⚠ ELECTRICAL HAZARD — READ FIRST'
-const GENERIC_LABEL      = '⚠ SAFETY WARNING — READ FIRST'
-
-// "unit to be running" / "live electrical" / "insulated test leads" → live
-const SAFETY_LIVE_RE = /unit to be running|live electrical|insulated test leads/i
-// "turn off" / "OFF switch" / "lockout" → unit must be off
-const SAFETY_OFF_RE  = /turn off|off switch|lockout/i
-
-function classifySafety(content: string): SafetyBlock[] {
-  // Type C — explicit two-phase content: split on the REPAIR PHASE label so the
-  // live (diagnostic) phase renders ORANGE first and the repair phase renders
-  // RED second. Splitting on the labels keeps the two from contradicting.
-  const repairIdx = content.search(/⚠?\s*REPAIR PHASE/i)
-  if (/DIAGNOSTIC PHASE/i.test(content) && repairIdx >= 0) {
-    const livePart = content.slice(0, repairIdx).trim()
-    const offPart  = content.slice(repairIdx).trim()
-    const blocks: SafetyBlock[] = []
-    if (livePart) blocks.push({ text: livePart, label: LIVE_LABEL, color: ORANGE_HAZARD })
-    if (offPart)  blocks.push({ text: offPart,  label: OFF_LABEL,  color: RED_HAZARD })
-    if (blocks.length) return blocks
-  }
-
-  const isLive = SAFETY_LIVE_RE.test(content)
-  const isOff  = SAFETY_OFF_RE.test(content)
-
-  // Both live and shutdown cues but no explicit phase labels (e.g. the labels
-  // were dropped during reformatting). Split at the first shutdown cue so the
-  // live (orange) and repair (red) blocks NEVER share the same text.
-  if (isLive && isOff) {
-    const cueIdx    = content.search(SAFETY_OFF_RE)
-    const lineStart = cueIdx > 0 ? content.lastIndexOf('\n', cueIdx) : -1
-    const splitIdx  = lineStart >= 0 ? lineStart + 1 : cueIdx
-    if (splitIdx > 0) {
-      const livePart = content.slice(0, splitIdx).trim()
-      const offPart  = content.slice(splitIdx).trim()
-      const blocks: SafetyBlock[] = []
-      if (livePart)                        blocks.push({ text: livePart, label: LIVE_LABEL, color: ORANGE_HAZARD })
-      if (offPart && offPart !== livePart) blocks.push({ text: offPart,  label: OFF_LABEL,  color: RED_HAZARD })
-      if (blocks.length) return blocks
-    }
-    // No clean split point — one combined block, never the same text twice.
-    return [{ text: content, label: LIVE_LABEL, color: ORANGE_HAZARD }]
-  }
-  if (isLive) return [{ text: content, label: LIVE_LABEL, color: ORANGE_HAZARD }]
-  if (isOff)  return [{ text: content, label: OFF_LABEL,  color: RED_HAZARD }]
-
-  // Non-electrical hazard (refrigerant / pressure / running engine) or generic.
-  return [{ text: content, label: GENERIC_LABEL, color: RED_HAZARD }]
-}
+// Hazard detection and classifySafety live in lib/hd/qw-analysis (safetyBlocksFor),
+// shared with the work order safety banner so both show the same warning.
 
 // High-visibility alert block — always rendered at the very top of a result.
 function SafetyAlert({ content, color, label }: { content: string; color: string; label: string }) {
@@ -731,27 +613,15 @@ function SafetyAlert({ content, color, label }: { content: string; color: string
 // only and says where to set one; it never guesses a number.
 
 // Lines that belong to the labor guide, not to a diagnostic section.
-const LABOR_LINE_RE = /^\s*(book time|mobile\s*(?:field\s*)?time|at\s*\$|diagnostic fee|refrigeration recovery(?:\s*(?:and|&)\s*recharge)?|after hours)/i
-
-function stripLaborLines(content: string): string {
-  return content
-    .split('\n')
-    .filter(l => !LABOR_LINE_RE.test(l))
-    .join('\n')
-    .trim()
-}
-
-// Pull book/mobile hours out of the diagnostic text. Returns null when neither
-// is present so the block renders nothing.
+// The book/mobile hours the diagnostic text states - THE SAME figures the hand-off
+// bills (parseDiagnosisLabor: labelled lines only, a range's midpoint in tenths), so
+// the block on screen never says one number while the quote line says another. It
+// used to read only a single "Book Time: N hours" and missed the truck prompt's
+// "Estimated Labor: 1.5-3.0 hours" and any range. Null when neither is stated.
 function extractLaborTimes(text: string): { book: number; mobile: number } | null {
-  const bookM   = text.match(/book time:\s*([\d.]+)\s*hours?/i)
-  const mobileM = text.match(/mobile\s*(?:field\s*)?time:\s*([\d.]+)\s*hours?/i)
-  const book    = bookM   ? parseFloat(bookM[1])   : NaN
-  const mobile  = mobileM ? parseFloat(mobileM[1]) : NaN
-  if (!Number.isFinite(book) && !Number.isFinite(mobile)) return null
-  const b = Number.isFinite(book)   ? book   : mobile
-  const m = Number.isFinite(mobile) ? mobile : book
-  return { book: b, mobile: m }
+  const { book, mobile } = parseDiagnosisLabor(text)
+  if (!book || !mobile) return null
+  return { book: book.suggested, mobile: mobile.suggested }
 }
 
 function LaborEstimate({ book, mobile, rate }: { book: number; mobile: number; rate: number | null }) {
@@ -850,8 +720,12 @@ interface RepairItem {
   category:               string | null
   applies_to:             string
   mobile_hours:           number | null
-  mobile_hours_max?:      number | null   // not in hd_repair_items today; optional so a range shows if ever added
+  /** The top of a ranged card (166). NULL = a single value. The column is _high, not _max. */
+  mobile_hours_high?:     number | null
   shop_hours:             number | null
+  shop_hours_high?:       number | null
+  /** 166: what kind of equipment the card is for. NULL = general, shown on every tab. */
+  equipment_type?:        string | null
   requires_refrigeration: boolean
   refrigeration_service:  string | null
   refrigeration_hours:    number | null
@@ -859,16 +733,75 @@ interface RepairItem {
   is_master:              boolean
 }
 
-// Best-effort map of a diagnostic result to a repair-item category. Returns null
-// (no filter → show all) when nothing matches, so relevant repairs are never hidden.
+/** A labor line as the hand-off carries it to the quote, work order or invoice form. */
+interface HandoffLine {
+  id:                     string
+  type:                   'labor'
+  description:            string
+  book_hours:             number
+  book_hours_max:         number
+  mobile_hours:           number
+  mobile_hours_max:       number
+  requires_refrigeration: boolean
+  recharge_added:         boolean
+  part_number:            string
+  quantity:               number
+  unit_cost:              number
+  amount:                 number
+  amount_max:             number
+  /** The AI's stated range behind these hours: the line reads ESTIMATED (lib/labor-estimate). */
+  labor_estimate?:        StatedLabor
+  /** The work order's 1-hour Diagnostic Fee line: billed, never counted as job hours. */
+  diagnostic_fee_line?:   true
+}
+
+/** A card's hours: the midpoint of its range in tenths, or its single value. */
+function cardHours(lo: number | null | undefined, hi: number | null | undefined): number {
+  const l = Number(lo ?? 0), h = Number(hi)
+  return hi != null && Number.isFinite(h) && h > l ? tenthsMidpoint(l, h) : l
+}
+
+/**
+ * The diagnosis line's hours. A verified alarm code's own times (hd_alarm_codes, sent on
+ * tk_sources) come first; else the labor the answer states, as a midpoint in tenths and
+ * marked ESTIMATED (parseDiagnosisLabor); else NO hours - the line arrives at 0 for the
+ * tech to fill, never at a fixed figure nobody stated.
+ */
+function diagnosisHours(analysis: string, verified: { book: number | null; mobile: number | null } = { book: null, mobile: null }) {
+  let mobile: number, book: number, estimate: StatedLabor | null = null
+  if (verified.mobile != null || verified.book != null) {
+    mobile = (verified.mobile ?? verified.book) as number
+    book   = (verified.book ?? verified.mobile) as number
+  } else {
+    const parsed = parseDiagnosisLabor(analysis)
+    mobile   = parsed.mobile?.suggested ?? 0
+    book     = parsed.book?.suggested ?? mobile
+    estimate = parsed.mobile
+  }
+  return {
+    book_hours: book, book_hours_max: book,
+    mobile_hours: mobile, mobile_hours_max: mobile,
+    ...(estimate ? { labor_estimate: estimate } : {}),
+  }
+}
+
+// Best-effort map of a REEFER diagnostic result to a repair-item category. Returns
+// null (no category filter) when nothing matches, so relevant repairs are never hidden.
+//
+// REEFER TAB ONLY. On the truck tab it matched "high pressure" (fuel pump), "charge"
+// (charge air), "compressor" (air compressor) and the EPA 608 safety boilerplate, and
+// offered refrigeration jobs for an engine diagnosis. The truck and trailer tabs now
+// filter by equipment_type alone. Here the refrigeration test runs LAST, so a reefer
+// answer that names a specific system (a contactor, a fuel solenoid, a sensor) is not
+// pulled into refrigeration by a passing mention of the refrigerant circuit.
 function guessRepairCategory(text: string): string | null {
   const t = (text || '').toLowerCase()
-  if (/refrigerant|compressor|discharge pressure|suction|evacuat|drier|\bcharge\b|r-404|r-452|epa\s?608|3-way valve|\betv\b|pump down|high pressure/.test(t)) return 'refrigeration'
   if (/\bmotor\b|contactor|alternator|\brelay\b|\bsolenoid\b|\bvac\b|energized|electrical|voltage/.test(t)) return 'electrical'
   if (/\bfuel\b|injector/.test(t)) return 'fuel'
   if (/\bsensor\b|thermistor|probe/.test(t)) return 'sensors'
   if (/\begr\b|coolant|head gasket/.test(t)) return 'engine'
   if (/\bbelt\b|clutch|bearing/.test(t)) return 'mechanical'
+  if (/refrigerant|compressor|discharge pressure|suction|evacuat|drier|\bcharge\b|r-404|r-452|epa\s?608|3-way valve|\betv\b|pump down|high pressure/.test(t)) return 'refrigeration'
   return null
 }
 
@@ -878,7 +811,7 @@ function guessRepairCategory(text: string): string | null {
 function mobileHoursLabel(item: RepairItem): string {
   const min = item.mobile_hours
   if (min == null || min === 0) return ''
-  const max = item.mobile_hours_max
+  const max = item.mobile_hours_high
   const base = (max != null && max !== min) ? `${min}-${max} hrs mobile` : `${min} hrs mobile`
   return item.requires_refrigeration ? `${base} + refrigeration service` : base
 }
@@ -1080,25 +1013,15 @@ function AnalysisCard({
   // Labor times get their own block below; strip their lines from every section
   // so they never render inside the safety warning (or any other) section.
   const laborTimes    = extractLaborTimes(analysis)
-  const safetySection = parsedSections.find(s => s.key === 'SAFETY WARNINGS')
-  const safetyContent = safetySection ? stripLaborLines(safetySection.content) : ''
   const bodySections  = parsedSections
     .filter(s => s.key !== 'SAFETY WARNINGS')
     .map(s => ({ ...s, content: stripLaborLines(s.content) }))
     .filter(s => s.content.length > 0)
-  const hazards       = detectHazards(analysis)
-  // Procedure-aware safety blocks: classify the extracted SAFETY WARNINGS
-  // section (live → orange, unit-off → red, both phases → orange then red);
-  // otherwise show a generic warning when hazard keywords are detected.
-  const safetyBlocks: SafetyBlock[] = safetyContent
-    ? classifySafety(safetyContent)
-    : hazards.any
-      ? [{
-          text:  GENERIC_SAFETY,
-          label: hazards.electrical ? GENERIC_ELEC_LABEL : GENERIC_LABEL,
-          color: hazards.electrical ? ORANGE_HAZARD : RED_HAZARD,
-        }]
-      : []
+  // Procedure-aware safety blocks: the SAFETY WARNINGS section classified (live ->
+  // orange, unit-off -> red, both phases -> orange then red); otherwise a generic
+  // warning when hazard keywords are detected. safetyBlocksFor (lib/hd/qw-analysis) is
+  // the same call the work order's safety banner makes, so the two never disagree.
+  const safetyBlocks: SafetyBlock[] = safetyBlocksFor(analysis)
 
   return (
     <div className="space-y-4">
@@ -1583,7 +1506,7 @@ export default function HDQuickWrenchPage() {
       setAlarmPattern(null)
       setDisclaimer(null)
       setAnalysis(saved.analysis)
-      loadRepairItems(guessRepairCategory(saved.analysis))
+      loadRepairItems(guessRepairCategory(saved.analysis), 'reefer')
     } else if (saved.tab === 'truck') {
       // Same rule as the brand buttons: a new brand clears the engine model.
       if (saved.manufacturer !== truckBrand) {
@@ -1593,7 +1516,7 @@ export default function HDQuickWrenchPage() {
       setTruckError(null)
       setTruckDisclaimer(TRUCK_DISCLAIMER)
       setTruckAnalysis(saved.analysis)
-      loadRepairItems(guessRepairCategory(saved.analysis))
+      loadRepairItems(null, 'truck')
     } else {
       setElecError(null)
       setElecAnalysis(saved.analysis)
@@ -1826,7 +1749,7 @@ export default function HDQuickWrenchPage() {
 
       const reeferAnalysis = typeof json.analysis === 'string' ? json.analysis : null
       setAnalysis(reeferAnalysis)
-      if (reeferAnalysis) loadRepairItems(guessRepairCategory(reeferAnalysis))
+      if (reeferAnalysis) loadRepairItems(guessRepairCategory(reeferAnalysis), 'reefer')
       if (reeferAnalysis) {
         try {
           localStorage.setItem('hd_last_quickwrench_result', JSON.stringify({
@@ -1971,7 +1894,7 @@ export default function HDQuickWrenchPage() {
       acc += decoder.decode()   // flush any trailing bytes
       setTruckAnalysis(acc)
       setTruckDisclaimer(TRUCK_DISCLAIMER)
-      if (acc.trim()) loadRepairItems(guessRepairCategory(acc))
+      if (acc.trim()) loadRepairItems(null, 'truck')
 
       if (acc.trim()) {
         try {
@@ -2108,7 +2031,9 @@ export default function HDQuickWrenchPage() {
       : (laborRate != null ? { labor_rate: laborRate } : {})
   }
 
-  const DIAG_FEE_LINE = () => ({
+  // Marked, so the scheduler bills it but never counts it as job hours (HDCalendarClient):
+  // a fee is not time the job takes.
+  const DIAG_FEE_LINE = (): HandoffLine => ({
     id:                     crypto.randomUUID(),
     type:                   'labor' as const,
     description:            'Diagnostic Fee',
@@ -2118,6 +2043,7 @@ export default function HDQuickWrenchPage() {
     recharge_added:         false,
     part_number: '', quantity: 1, unit_cost: 0,
     amount: 0, amount_max: 0,
+    diagnostic_fee_line:    true,
   })
 
   // The unit's last known hours: the picked Intel Hub unit's record, else the profile's.
@@ -2186,10 +2112,9 @@ export default function HDQuickWrenchPage() {
           id:                     crypto.randomUUID(),
           type:                   'labor' as const,
           description:            `HD Diagnostic & Repair — ${manufacturer} ${model} ${codeLabel}${disp ? ' (' + disp + ')' : ''}`,
-          book_hours:             bookTime   ?? 1.0,
-          book_hours_max:         bookTime   ?? 1.5,
-          mobile_hours:           mobileTime ?? 1.5,
-          mobile_hours_max:       mobileTime ?? 2.0,
+          // A verified code's own times, else the labor the answer states, else none -
+          // never the fixed 1.0 book / 1.5 mobile this used to send whatever was said.
+          ...diagnosisHours(analysis, { book: bookTime, mobile: mobileTime }),
           requires_refrigeration: false,
           recharge_added:         false,
           part_number: '', quantity: 1, unit_cost: 0,
@@ -2235,8 +2160,9 @@ export default function HDQuickWrenchPage() {
           id:                     crypto.randomUUID(),
           type:                   'labor' as const,
           description:            `Truck Engine Diagnostic & Repair — ${truckBrand} ${engineModel} ${codeLabel}`,
-          book_hours:             1.0, book_hours_max:   1.5,
-          mobile_hours:           1.5, mobile_hours_max: 2.0,
+          // The "Estimated Labor:" the answer states, its midpoint in tenths, marked
+          // ESTIMATED - this was a fixed 1.0 book / 1.5 mobile whatever the AI said.
+          ...diagnosisHours(truckAnalysis),
           requires_refrigeration: false,
           recharge_added:         false,
           part_number: '', quantity: 1, unit_cost: 0,
@@ -2317,13 +2243,18 @@ export default function HDQuickWrenchPage() {
   const clearParts = () => { setPartsResult(null); setPartsError(null) }
 
   // ── Suggested Repairs ──
-  async function loadRepairItems(category: string | null) {
+  // `equipment` is the tab the diagnosis came from: the route returns that equipment's
+  // cards plus untyped ones, never another kind's (a truck diagnosis is never offered
+  // reefer work). With few truck or trailer cards in the catalog the list can be short
+  // or empty - an empty list is honest, a list of reefer jobs is not.
+  async function loadRepairItems(category: string | null, equipment: 'reefer' | 'truck' | 'trailer') {
     setRepairLoading(true)
     setRepairItems([])
     setSelectedRepairIds([])
     try {
-      const url = category ? `/api/hd/repair-items?category=${encodeURIComponent(category)}` : '/api/hd/repair-items'
-      const res = await fetch(url)
+      const params = new URLSearchParams({ equipment_type: equipment })
+      if (category) params.set('category', category)
+      const res = await fetch(`/api/hd/repair-items?${params.toString()}`)
       const json = await res.json().catch(() => ({})) as { items?: unknown }
       setRepairItems(Array.isArray(json.items) ? json.items as RepairItem[] : [])
     } catch {
@@ -2338,11 +2269,13 @@ export default function HDQuickWrenchPage() {
 
   // Build labor lines for the selected repair items. A refrigeration repair also
   // adds its refrigeration service as a separate labor line.
-  function buildRepairLines() {
-    const lines: ReturnType<typeof DIAG_FEE_LINE>[] = []
+  // A ranged card bills its MIDPOINT in tenths (cardHours) - the labor modal's rule. It
+  // billed the low end: the range was in mobile_hours_high, which this never read.
+  function buildRepairLines(): HandoffLine[] {
+    const lines: HandoffLine[] = []
     for (const item of repairItems.filter(it => selectedRepairIds.includes(it.id))) {
-      const mobile = Number(item.mobile_hours ?? 0)
-      const book   = Number(item.shop_hours ?? item.mobile_hours ?? 0)
+      const mobile = cardHours(item.mobile_hours, item.mobile_hours_high)
+      const book   = item.shop_hours != null ? cardHours(item.shop_hours, item.shop_hours_high) : mobile
       lines.push({
         id:                     crypto.randomUUID(),
         type:                   'labor' as const,
@@ -3765,9 +3698,9 @@ export default function HDQuickWrenchPage() {
                     type="number"
                     value={fmi}
                     onChange={e => setFmi(e.target.value)}
-                    placeholder="0–15"
-                    min="0"
-                    max="15"
+                    placeholder={`${FMI_MIN}–${FMI_MAX}`}
+                    min={FMI_MIN}
+                    max={FMI_MAX}
                     className="w-full px-3 py-2.5 rounded-lg text-sm text-white placeholder-white/20"
                     style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)' }}
                   />
@@ -5722,6 +5655,9 @@ function TrailerABSPanel({
 
     const low  = result.labor?.low ?? 1.0
     const high = Math.max(low, result.labor?.high ?? 1.5)
+    // The range bills its MIDPOINT in tenths, as every labor range does (it billed the
+    // low end). The table's own range stays in the notes' "Labor basis".
+    const billed = tenthsMidpoint(low, high)
     const fault = result.faultDescription
     const partLines = result.parts.map(p => [p.partNumber, p.name].filter(Boolean).join(' ')).filter(Boolean)
 
@@ -5741,14 +5677,14 @@ function TrailerABSPanel({
         id:                     crypto.randomUUID(),
         type:                   'labor' as const,
         description:            `Trailer ABS Diagnosis & Repair — ${brand.label} blink code ${code}${fault ? ` (${fault.slice(0, 70)})` : ''}`,
-        book_hours:             low, book_hours_max:   high,
-        mobile_hours:           low, mobile_hours_max: high,
+        book_hours:             billed, book_hours_max:   billed,
+        mobile_hours:           billed, mobile_hours_max: billed,
         requires_refrigeration: false,
         recharge_added:         false,
         part_number: '', quantity: 1, unit_cost: 0,
         // The destination form re-prices these from the hours at its own rate.
-        amount:     parseFloat((low  * (laborRate ?? 0)).toFixed(2)),
-        amount_max: parseFloat((high * (laborRate ?? 0)).toFixed(2)),
+        amount:     parseFloat((billed * (laborRate ?? 0)).toFixed(2)),
+        amount_max: parseFloat((billed * (laborRate ?? 0)).toFixed(2)),
       }],
     }
   }

@@ -513,7 +513,7 @@ async function flowQw(): Promise<void> {
 //     failure comes back in words a person can read.
 // The button itself is client code and the suite drives no browser - said here, not hidden.
 //
-// And the AI labor range (lib/labor-estimate): "2.5 - 4.0 hours" starts at 3.25, not
+// And the AI labor range (lib/labor-estimate): "2.5 - 4.0 hours" starts at 3.3 (tenths), not
 // the 2.5 it used to take, and a QuickWrench save stores the line marked ESTIMATED with
 // the range it came from.
 
@@ -566,17 +566,17 @@ async function flowUr(): Promise<void> {
 
 // ── Lp: a labor card pre-fills Hours (billed) - range midpoint, single as is ──
 //
-// Brock, Nov 8: a card with a field RANGE pre-fills the midpoint to the quarter hour
+// Brock, Nov 8: a card with a field RANGE pre-fills the midpoint - to the TENTH of an hour since Dec 2026, the quarter hour before
 // (the same rangeMidpoint the AI ranges use), a single field value pre-fills as is, and
 // a card with only shop time pre-fills NOTHING (shop time is reference; "Bill shop time"
 // is the button). Checked on fixed shapes and on every real card the owner can pick.
 async function flowLp(): Promise<void> {
   const F = 'Lp labor pre-fill'
   const cases: Array<[number | null, number | null, string]> = [
-    [2, 3, '2.5'], [2.5, 3.25, '3'], [2, null, '2'], [2, 2, '2'], [1.75, null, '1.75'], [0, null, ''], [null, 3, ''],
+    [2, 3, '2.5'], [2.5, 3.25, '2.9'], [2, null, '2'], [2, 2, '2'], [1.75, null, '1.75'], [0, null, ''], [null, 3, ''],
   ]
   const wrong = cases.filter(([lo, hi, want]) => cardBilledPrefill(lo, hi).value !== want)
-  record(F, 'range -> midpoint to the quarter hour; single -> itself; no field time -> blank',
+  record(F, 'range -> midpoint to the tenth of an hour; single -> itself; no field time -> blank',
     wrong.length === 0, wrong.length ? wrong.map(([l, h, w]) => `(${l}, ${h}) -> "${cardBilledPrefill(l, h).value}" want "${w}"`).join('; ') : `${cases.length} shapes`)
 
   // Real rows, through the route the picker reads - the fields it hands the form.
@@ -596,7 +596,7 @@ async function flowLp(): Promise<void> {
     const v = cardBilledPrefill(i.mobile_hours as number | null, i.mobile_hours_high as number | null).value
     const ok = k === 'shop' ? v === ''
       : k === 'single' ? Number(v) === lo
-      : Number(v) >= lo && Number(v) <= hi && Number(v) === Math.round(((lo + hi) / 2) * 4) / 4
+      : Number(v) >= lo && Number(v) <= hi && Number(v) === Math.round(((lo + hi) / 2 + Number.EPSILON) * 10) / 10
     if (!ok) bad.push(`${String(i.description)} (${i.mobile_hours}-${i.mobile_hours_high}) -> "${v}"`)
   }
   record(F, 'every real card pre-fills by its shape, never from shop time', bad.length === 0,
@@ -1138,10 +1138,10 @@ async function flowSd(): Promise<void> {
   // 4. The AI labor range.
   const F2 = 'Sd labor estimate'
   const e = parseLaborEstimate('2.5 - 4.0 hours mobile labor')
-  record(F2, '"2.5 - 4.0 hours" starts at the midpoint 3.25, not the low end 2.5', e?.suggested === 3.25 && e.low === 2.5 && e.high === 4,
+  record(F2, '"2.5 - 4.0 hours" starts at the midpoint 3.3 (3.25 in tenths), not the low end 2.5', e?.suggested === 3.3 && e.low === 2.5 && e.high === 4,
     JSON.stringify(e))
   record(F2, 'and is labelled with the range it came from', !!e && estimateLabel(e) === 'estimated 2.5-4.0 hours', e ? estimateLabel(e) : 'null')
-  const forms: Array<[string, number | null]> = [['2.5 to 4.0 hours', 3.25], ['1.0–1.5 hrs', 1.25], ['3 hours', 3], ['1.5-2.0 hours (book 1.2)', 1.75], ['see a shop', null]]
+  const forms: Array<[string, number | null]> = [['2.5 to 4.0 hours', 3.3], ['1.0–1.5 hrs', 1.3], ['3 hours', 3], ['1.5-2.0 hours (book 1.2)', 1.8], ['see a shop', null]]
   const got = forms.map(([t]) => parseLaborEstimate(t)?.suggested ?? null)
   record(F2, 'to/dash/en-dash ranges, a single figure, and no figure at all', got.every((g, k) => g === forms[k][1]), JSON.stringify(got))
 
@@ -1166,9 +1166,9 @@ async function flowSd(): Promise<void> {
   // Stored LD lines carry no 'kind': a labor line is the one whose description starts 'Labor'.
   const labor = ((q?.line_items ?? []) as Array<Record<string, unknown>>).find(l => String(l.description ?? '').startsWith('Labor'))
   const est = labor?.labor_estimate as Record<string, unknown> | undefined
-  record(F2, 'the labor line bills 3.25 h, not 2.5 h', Number(labor?.quantity) === 3.25 && r2(Number(q?.labor_subtotal)) === r2(3.25 * d.laborRate),
+  record(F2, 'the labor line bills 3.3 h, not 2.5 h', Number(labor?.quantity) === 3.3 && r2(Number(q?.labor_subtotal)) === r2(3.3 * d.laborRate),
     `${labor?.quantity} h, labor ${usd(q?.labor_subtotal)} at ${usd(d.laborRate)}/h`)
-  record(F2, 'and is stored marked ESTIMATED with its range', !!est && est.source === 'ai' && Number(est.low) === 2.5 && Number(est.high) === 4 && Number(est.suggested) === 3.25,
+  record(F2, 'and is stored marked ESTIMATED with its range', !!est && est.source === 'ai' && Number(est.low) === 2.5 && Number(est.high) === 4 && Number(est.suggested) === 3.3,
     JSON.stringify(est ?? null))
 }
 
@@ -1420,6 +1420,39 @@ async function hwDoors(F: string, profile: Record<string, unknown>, surface: '/h
   const wInvId = String((inv.json.invoice as Record<string, unknown> | undefined)?.id ?? '')
   if (wInvId) created.hdInvoices.add(wInvId)
   if (!record(F, 'the work order converts to an invoice', (inv.status === 201 || inv.status === 200) && !!wInvId, `-> ${built.status}/${inv.status} ${String(inv.json.error ?? built.json.error ?? '')}`)) return
+
+  // THE INVOICE READS ITS WORK ORDER'S QUICKWRENCH SNAPSHOTS (shop only). Saved through
+  // the product's own route onto this work order; the row goes with the work order in
+  // cleanup (196: ON DELETE CASCADE). The shop's invoice page must render it; the PDF the
+  // customer is sent must not carry it.
+  const SNAP_MODEL = `${MARK} snap model`
+  const snap = await api('POST', '/api/hd/diagnostic-snapshots', {
+    tool: 'reefer', work_order_id: woId, manufacturer: 'Thermo King', model: SNAP_MODEL,
+    analysis: `ALARM MEANING:\n${MARK} snapshot analysis\n\nCOMMON FIX:\n${MARK} replace the sensor.\n\nSAFETY WARNINGS:\n${MARK} safety: turn off the unit and apply lockout.`,
+  })
+  const invPage = await page(`${surface}/invoices/${wInvId}`)
+  const invPdf = await page(`/api/hd/invoices/${wInvId}/pdf`)
+  record(F, `the invoice shows its work order's saved QuickWrench result, shop only (${surface})`,
+    (snap.status === 200 || snap.status === 201) && !!invPage && invPage.html.includes('data-testid="diagnostic-reference"') && invPage.html.includes(SNAP_MODEL)
+      && !!invPdf && !invPdf.html.includes(SNAP_MODEL) && !invPdf.html.includes(`${MARK} snapshot analysis`),
+    `save -> ${snap.status} ${String(snap.json.error ?? '')}; page ${invPage ? (invPage.html.includes(SNAP_MODEL) ? 'shows it' : 'does NOT show it') : 'did not load'}; ` +
+    `PDF ${invPdf ? (invPdf.html.includes(SNAP_MODEL) ? 'CARRIES IT' : 'clean') : 'did not load'}`)
+
+  // THE SAFETY BANNER (shop only): the saved result's safety section heads the work
+  // order screen, classified UNIT MUST BE OFF; never on the invoice page or the PDF.
+  const SAFETY_TEXT = `${MARK} safety: turn off the unit`
+  const woWithSnap = await page(`${surface}/work-orders/${woId}`)
+  const banner = woWithSnap?.html.match(/data-testid="wo-safety-banner"[\s\S]*?<\/section>/)?.[0] ?? ''
+  record(F, `the work order shows the saved result's safety warning in its shop-only banner (${surface})`,
+    !!banner && banner.includes(SAFETY_TEXT) && /UNIT MUST BE OFF/.test(banner)
+      && !!woWithSnap && /class="print:hidden[^"]*"[^>]*data-testid="wo-safety-banner"/.test(woWithSnap.html)
+      && !!invPage && !invPage.html.includes('wo-safety-banner') && !!invPdf && !invPdf.html.includes(SAFETY_TEXT),
+    woWithSnap
+      ? (banner
+          ? `banner ${banner.includes(SAFETY_TEXT) ? 'has' : 'LACKS'} the warning; invoice ${invPage?.html.includes('wo-safety-banner') ? 'HAS A BANNER' : 'clean'}; PDF ${invPdf?.html.includes(SAFETY_TEXT) ? 'CARRIES IT' : 'clean'}`
+          : 'no banner rendered')
+      : 'work order did not load')
+
   const wInv = (await rest<Record<string, unknown>>(`hd_invoices?id=eq.${wInvId}&select=*`))[0] ?? {}
   record(F, 'drive time and mileage reach the invoice', Number(wInv.travel_hours) === HW_JOB.travelHours && Number(wInv.mileage_miles) === HW_JOB.miles &&
     r2(Number(wInv.travel_amount)) === r2(Number(q.travel_amount)) && r2(Number(wInv.mileage_amount)) === r2(Number(q.mileage_amount)),
@@ -2379,7 +2412,8 @@ async function flowN(): Promise<void> {
 
   // CASE 1b: the page renders with NO login. A bare fetch, no cookie.
   const pub = await fetch(`${BASE}/hd/quote/${token}`, { redirect: 'follow' })
-  const pubText = pub.ok ? visibleText(await pub.text()) : ''
+  const pubHtml = pub.ok ? await pub.text() : ''
+  const pubText = visibleText(pubHtml)
   const finalPath = new URL(pub.url).pathname
   record(F, 'the approval page renders without a login',
     pub.ok && finalPath.startsWith('/hd/quote/'),
@@ -2387,6 +2421,22 @@ async function flowN(): Promise<void> {
   record(F, 'and it shows the quote number and total',
     pubText.includes(String(quote.quote_number)) && pubText.includes('449.00'),
     `${quote.quote_number}, 449.00`)
+
+  // THE PAGE PAYLOAD, not the rendered text: the props serialized into the client
+  // component ship in the HTML whether or not anything renders them (customerHdQuote,
+  // lib/customer-copy). A key present with a null value still ships its name, so each
+  // is looked for as a serialized object key. This quote carries travel_rate,
+  // mileage_rate, labor_hours and cost/markup on its part line, so every one of these
+  // was in the payload before the allowlist.
+  const NOT_SHIPPED = ['user_id', 'notes', 'customer_phone', 'customer_email', 'public_token', 'labor_hours',
+    'travel_rate', 'mileage_rate', 'customer_response_note', 'customer_po_number', 'book_hours_max', 'mobile_hours_max',
+    'amount_max', 'repair_item_id', 'unit_cost', 'unit_cost_base', 'markup_percent', 'parts_markup_percent']
+  const shipped = NOT_SHIPPED.filter(k => new RegExp(`\\\\?"${k}\\\\?"\\s*:`).test(pubHtml))
+  record(F, "the approval page's payload carries none of the shop's id, contact, rates, notes or cost keys",
+    pub.ok && shipped.length === 0 && !pubHtml.includes(OWNER) && pubHtml.includes('quote_number'),
+    shipped.length || pubHtml.includes(OWNER)
+      ? `shipped: ${[...shipped, ...(pubHtml.includes(OWNER) ? ['the owner id'] : [])].join(', ')}`
+      : pubHtml.includes('quote_number') ? 'none shipped' : 'no quote payload found in the page at all')
 
   // CASE 2: approving writes status, approved_at, method and PO.
   const PO = 'ZZ-PO-7788'
@@ -4355,6 +4405,25 @@ async function flowLaborCards(): Promise<void> {
   const svcOnly = (await rest<{ id: string }>('hd_repair_items?select=id&active=eq.true&or=(user_id.eq.' + OWNER + ',is_master.eq.true)')).length
   record(F, 'with no limit, the picker gets every row it can see - no silent cap',
     all.length === svcOnly && everything.json.truncated === false, `${all.length} returned, ${svcOnly} in the database`)
+
+  // HD QuickWrench's Suggested Repairs send the tab as equipment_type: that kind's cards
+  // plus untyped ones, never another kind's. Decisive only while the catalog holds reefer
+  // cards (it is mostly reefer) - the detail says how many the unfiltered list had.
+  const reeferInAll = all.filter(i => i.equipment_type === 'reefer').length
+  const truckRes = await api('GET', '/api/hd/repair-items?equipment_type=truck')
+  const truckItems = (truckRes.json.items ?? []) as Array<Record<string, unknown>>
+  const truckOrNone = all.filter(i => i.equipment_type === 'truck' || i.equipment_type == null).length
+  record(F, 'a truck diagnosis is offered truck and untyped cards only - no reefer card',
+    truckRes.status === 200 && reeferInAll > 0 && truckItems.every(i => i.equipment_type === 'truck' || i.equipment_type == null)
+      && truckItems.length === truckOrNone,
+    `-> ${truckRes.status}, ${truckItems.length} returned (${truckOrNone} truck/untyped in all), ` +
+    `${truckItems.filter(i => i.equipment_type === 'reefer').length} reefer; the unfiltered list has ${reeferInAll} reefer`)
+  const reeferRes = await api('GET', '/api/hd/repair-items?equipment_type=reefer')
+  const reeferItems = (reeferRes.json.items ?? []) as Array<Record<string, unknown>>
+  record(F, 'a reefer diagnosis is still offered every reefer card, and untyped ones',
+    reeferRes.status === 200 && reeferItems.length === all.filter(i => i.equipment_type === 'reefer' || i.equipment_type == null).length
+      && reeferItems.every(i => i.equipment_type === 'reefer' || i.equipment_type == null) && reeferInAll > 0,
+    `-> ${reeferRes.status}, ${reeferItems.length} returned`)
 
   // The database refuses an OEM code on a global row (167), checked on this smoke row.
   const glob = await fetch(`${SUPA}/rest/v1/hd_repair_items?id=eq.${sentId}`, {

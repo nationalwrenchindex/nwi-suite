@@ -18,7 +18,7 @@ const positive = (v: number | string | null | undefined): number | null => {
 
 /**
  * What a card pick puts in Hours (billed), as ONE editable number (Brock, Nov 8): a field
- * RANGE pre-fills its midpoint to the quarter hour (rangeMidpoint, the same rule as the
+ * RANGE pre-fills its midpoint to the tenth of an hour (rangeMidpoint, the same rule as the
  * AI labor ranges) - 2.0-3.0 is 2.5; a single field value pre-fills as is; no field time
  * pre-fills nothing (''), and shop time is never used. `from` says where the number came
  * from, for the "PRE-FILLED, NOT ON THE QUOTE YET" note.
