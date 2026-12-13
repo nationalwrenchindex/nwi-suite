@@ -98,7 +98,9 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   if ('error' in result) return NextResponse.json({ error: result.error }, { status: 422 })
 
   const next = { ...l.wo, ...result.update }
-  if (dryRun) {
+  // Nothing changed (workOrderExtrasUnchanged): no write at all, so no rate is recorded
+  // and no number on the work order moves. The answer is the stored work order.
+  if (dryRun || result.unchanged) {
     return NextResponse.json({ state: workOrderExtrasState(next), settings: settingsFor(next, l.shop, l.available), ...preview(next, l.rows, l.jobs, l.shop) })
   }
 

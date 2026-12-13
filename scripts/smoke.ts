@@ -1355,6 +1355,50 @@ async function hwDoors(F: string, profile: Record<string, unknown>, surface: '/h
   // The work order's own money: what its totals block prints (the converter's preview).
   const panel = await api('GET', `/api/hd/work-orders/${woId}/extras`)
   const woMoney = (panel.json.invoice ?? {}) as Record<string, unknown>
+
+  // A NO-OP SAVE MOVES NOTHING (workOrderExtrasUnchanged). The panel's own state sent
+  // back unchanged, as Save Lines / Create Invoice flush it: every money column on the
+  // work order and the invoice total it previews must be exactly as before.
+  const NOOP_COLS = ['travel_hours', 'travel_rate', 'travel_amount', 'mileage_miles', 'mileage_rate', 'mileage_amount',
+    'shop_supplies_percent_applied', 'shop_supplies_cap_applied', 'shop_supplies_fee', 'service_call_fee', 'service_call_tax',
+    'tax_amount', 'tax_breakdown', 'total_amount', 'discount', 'labor_rate', 'tax_percent']
+  const moneyOf = (row: Record<string, unknown>) => JSON.stringify(NOOP_COLS.map(k => [k, row[k] ?? null]))
+  const st = (panel.json.state ?? {}) as Record<string, unknown>
+  const noopBody = { travel_hours: st.travelHours, mileage_miles: st.mileageMiles, service_call_fee: st.serviceCallFee ?? null }
+  const noop = await api('PUT', `/api/hd/work-orders/${woId}/extras`, noopBody)
+  const afterNoop = (await rest<Record<string, unknown>>(`hd_work_orders?id=eq.${woId}&select=*`))[0] ?? {}
+  const panel2 = await api('GET', `/api/hd/work-orders/${woId}/extras`)
+  const total2 = (panel2.json.invoice as Record<string, unknown> | undefined)?.total
+  record(F, 'a no-op save of drive time, mileage and fees leaves the work order and its total unchanged',
+    noop.status === 200 && moneyOf(afterNoop) === moneyOf(stored) && Number(total2) === Number(woMoney.total) && woMoney.total != null,
+    `-> ${noop.status} ${String(noop.json.error ?? '')}, total ${usd(woMoney.total)} -> ${usd(total2)}` +
+    (moneyOf(afterNoop) === moneyOf(stored) ? '' : `, moved: ${NOOP_COLS.filter(k => JSON.stringify(afterNoop[k] ?? null) !== JSON.stringify(stored[k] ?? null)).join(', ')}`))
+
+  // The same on a work order that recorded NO drive time or mileage rate - the shape of
+  // every work order opened before Nov 3 (rates are recorded at creation since). Made by
+  // the product (the QuickWrench push above), its rates then cleared to that shape. A
+  // save that changes nothing must not record today's rate onto it. (Decisive only while
+  // the shop bills drive time or mileage - the detail says which.)
+  const ex = hdExtrasSettingsFrom(profile)
+  if (qwWoId) {
+    await fetch(`${SUPA}/rest/v1/hd_work_orders?id=eq.${qwWoId}`, { method: 'PATCH', headers: SVC_H, body: JSON.stringify({ travel_rate: null, mileage_rate: null }) })
+    const bare = (await rest<Record<string, unknown>>(`hd_work_orders?id=eq.${qwWoId}&select=*`))[0] ?? {}
+    const bp = await api('GET', `/api/hd/work-orders/${qwWoId}/extras`)
+    const bs = (bp.json.state ?? {}) as Record<string, unknown>
+    const bn = await api('PUT', `/api/hd/work-orders/${qwWoId}/extras`, { travel_hours: bs.travelHours, mileage_miles: bs.mileageMiles, service_call_fee: bs.serviceCallFee ?? null })
+    const bareAfter = (await rest<Record<string, unknown>>(`hd_work_orders?id=eq.${qwWoId}&select=*`))[0] ?? {}
+    const bp2 = await api('GET', `/api/hd/work-orders/${qwWoId}/extras`)
+    const bt1 = (bp.json.invoice as Record<string, unknown> | undefined)?.total
+    const bt2 = (bp2.json.invoice as Record<string, unknown> | undefined)?.total
+    record(F, 'a no-op save on a work order with no recorded rate records none and moves nothing',
+      bare.travel_rate == null && bare.mileage_rate == null && bn.status === 200 &&
+      bareAfter.travel_rate == null && bareAfter.mileage_rate == null && moneyOf(bareAfter) === moneyOf(bare) &&
+      bt1 != null && Number(bt2) === Number(bt1),
+      `-> ${bn.status} ${String(bn.json.error ?? '')}, rates ${bareAfter.travel_rate ?? 'none'}/${bareAfter.mileage_rate ?? 'none'}, ` +
+      `total ${usd(bt1)} -> ${usd(bt2)} (shop bills travel ${ex.billTravel}, mileage ${ex.billMileage})`)
+  } else {
+    record(F, 'a no-op save on a work order with no recorded rate records none and moves nothing', false, 'the QuickWrench-push work order was not created')
+  }
   const wp = await page(`${surface}/work-orders/${woId}`)
   record(F, `the work order screen renders the fees panel, the readings and the parts lookup (${surface})`,
     !!wp && wp.text.includes('DRIVE TIME, MILEAGE & FEES') && wp.text.includes('Unit Hours') && wp.text.includes('Odometer') && wp.html.includes('data-testid="wo-find-part"'),
