@@ -1,3 +1,4 @@
+import ViewBeacon from '@/components/shared/ViewBeacon'
 import { notFound } from 'next/navigation'
 import { createServiceClient } from '@/lib/supabase/service'
 import { PARENTS } from '@/lib/segments/parent'
@@ -77,13 +78,9 @@ export default async function PublicWorkOrderPage({
       .single(),
   ])
 
-  // Stamped on first view so the tech can see the customer opened it. Fire and forget:
-  // the page is the product and a telemetry write must never delay or block it.
-  if (!wo.customer_viewed_at) {
-    void sc.from('work_orders')
-      .update({ customer_viewed_at: new Date().toISOString() })
-      .eq('id', wo.id)
-  }
+  // Opens are counted by the ViewBeacon below, from the browser (lib/document-views,
+  // migration 199) - the count and the first-open stamp in one place. A link preview
+  // that fetches this page without running it is no longer recorded as the customer.
 
   // The odometer this work order recorded (migration 184), never the vehicle's current
   // mileage. Its own read, so a database without 184 loses the line, never the page.
@@ -95,6 +92,7 @@ export default async function PublicWorkOrderPage({
 
   return (
     <div className="min-h-dvh bg-dark">
+      <ViewBeacon url={`/api/work-orders/public/${token}/view`} />
       <SegmentApprovalClient
         token={token}
         apiBase="/api/work-orders/public"

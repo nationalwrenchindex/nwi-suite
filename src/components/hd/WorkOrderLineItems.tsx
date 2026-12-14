@@ -19,6 +19,9 @@ import { flushPending, registerPending, LINES_DIRTY_EVENT, LINES_SAVED_EVENT } f
 import LaborLineModal, { type LaborLinePick } from '@/components/hd/LaborLineModal'
 import { laborCategories } from '@/lib/hd/labor-line-build'
 import { sameOperationName } from '@/lib/hd/labor-cards'
+import ProcedureComment, { WorkPerformedBox } from '@/components/hd/ProcedureComment'
+import { recentQwFix, savedQwFix } from '@/lib/hd/procedures'
+import type { DiagnosticSnapshot } from '@/lib/hd/diagnostic-snapshots'
 
 // Parts and labor priced on the job itself, instead of first appearing at the
 // invoice form. Self-contained: it fetches and saves its own rows, so the work order
@@ -55,6 +58,8 @@ interface DraftLine {
    *  link is dropped, so the card never learns hours from work it did not describe. */
   repair_item_id?: string | null
   card_name?: string
+  /** The line's comment / procedure (migration 197). */
+  detail?: string
 }
 
 function fmt(n: number) { return `${money(n)}` }
@@ -65,12 +70,14 @@ interface DraftJob {
   job_number: number
   description: string
   status: JobStatus
+  /** The job's write-up (migration 197). */
+  work_performed?: string
 }
 
 const FIRST_JOB: DraftJob = { job_number: 1, description: '', status: 'open' }
 
 function toDraftJobs(jobs: WorkOrderJob[] | undefined): DraftJob[] {
-  const out = (jobs ?? []).map(j => ({ job_number: j.job_number, description: j.description ?? '', status: j.status }))
+  const out = (jobs ?? []).map(j => ({ job_number: j.job_number, description: j.description ?? '', status: j.status, work_performed: j.work_performed ?? '' }))
   return out.length ? out.sort((a, b) => a.job_number - b.job_number) : [FIRST_JOB]
 }
 
@@ -93,6 +100,7 @@ function toDraft(l: WorkOrderLine, jobNumber: number): DraftLine {
     unit_cost:      l.unit_cost      == null ? '' : String(l.unit_cost),
     unit_price:     l.unit_price     == null ? '' : String(l.unit_price),
     markup_percent: l.markup_percent == null ? '' : String(l.markup_percent),
+    detail:         String((l as WorkOrderLine & { detail?: string | null }).detail ?? ''),
     ...cardLinkOf(l),
   }
 }
@@ -130,9 +138,12 @@ export default function WorkOrderLineItems({
   canEdit,
   unit,
   laborRate = null,
+  snapshots = [],
 }: {
   workOrderId: string
   canEdit: boolean
+  /** The QuickWrench results saved on this work order: each line's box pulls their COMMON FIX. */
+  snapshots?: DiagnosticSnapshot[]
   /**
    * The rate a NEW labor line pre-fills: the work order's recorded rate, else the shop's
    * HD rate (newLaborLineRate). NULL when neither exists - the row opens empty and the
@@ -146,6 +157,12 @@ export default function WorkOrderLineItems({
   const [jobs, setJobs]       = useState<DraftJob[]>([FIRST_JOB])
   // false until migration 177 is applied: the card then works as one job, as before.
   const [hasJobs, setHasJobs] = useState(false)
+  // false until migration 197 is applied: no comments, no write-ups on the card.
+  const [has197, setHas197] = useState(false)
+  // This browser's last QuickWrench answer, for a work order with none saved on it.
+  const [browserFix, setBrowserFix] = useState<{ fix: string; source: string } | null>(null)
+  useEffect(() => { try { setBrowserFix(recentQwFix(localStorage.getItem('hd_last_quickwrench_result'))) } catch {} }, [])
+  const fixFor = (job: number) => savedQwFix(snapshots, job) ?? browserFix
   // Where a part picked from the catalog lands.
   const [catalogJob, setCatalogJob] = useState(1)
   // PHONE WIDTH (Nov 11). The line table is 860px wide and scrolls sideways, and each
@@ -187,11 +204,12 @@ export default function WorkOrderLineItems({
       try {
         const res = await fetch(`/api/hd/work-orders/${workOrderId}/line-items`)
         if (!res.ok) throw new Error('Could not load line items')
-        const json = await res.json() as { line_items: WorkOrderLine[]; jobs?: WorkOrderJob[]; has_jobs?: boolean }
+        const json = await res.json() as { line_items: WorkOrderLine[]; jobs?: WorkOrderJob[]; has_jobs?: boolean; has_197?: boolean }
         if (cancelled) return
         const loadedJobs = toDraftJobs(json.jobs)
         setJobs(loadedJobs)
         setHasJobs(!!json.has_jobs)
+        setHas197(!!json.has_197)
         setCatalogJob(loadedJobs[loadedJobs.length - 1].job_number)
         setLines(toDrafts(json.line_items ?? [], json.jobs))
       } catch {
@@ -399,13 +417,14 @@ export default function WorkOrderLineItems({
         unit_price:     d.unit_price.trim()     === '' ? null : num(d.unit_price),
         markup_percent: d.markup_percent.trim() === '' ? null : num(d.markup_percent),
         repair_item_id: d.type === 'labor' ? (d.repair_item_id ?? null) : null,
+        ...(has197 ? { detail: d.detail ?? '' } : {}),
       }))
       const res = await fetch(`/api/hd/work-orders/${workOrderId}/line-items`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           line_items: payload,
-          jobs: jobs.map(j => ({ job_number: j.job_number, description: j.description, status: j.status })),
+          jobs: jobs.map(j => ({ job_number: j.job_number, description: j.description, status: j.status, ...(has197 ? { work_performed: j.work_performed ?? '' } : {}) })),
         }),
       })
       const json = await res.json().catch(() => ({}))
@@ -689,9 +708,37 @@ export default function WorkOrderLineItems({
                       </td>
                     </tr>
                   )] : []
-                  return [...header, ...empty, ...jobLines.map((d, i) => {
+                  // The job's write-up (197), below its lines. Shown once 177 and 197 are in.
+                  const work = hasJobs && has197 ? [(
+                    <tr key={`job-${job.job_number}-work`}>
+                      <td colSpan={cols} className="px-3 pb-3">
+                        <div style={{ position: 'sticky', left: 0, boxSizing: 'border-box', ...(scrollW ? { width: scrollW - 24 } : {}) }}>
+                          <WorkPerformedBox
+                            tone="hd" label={`Job ${job.job_number} - work performed`} testId="wo-job-work-performed"
+                            disabled={!canEdit} value={job.work_performed ?? ''}
+                            onChange={v => updateJob(job.job_number, { work_performed: v })}
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  )] : []
+                  return [...header, ...empty, ...jobLines.flatMap((d, i) => {
                   const isPart = d.type === 'part'
-                  return (
+                  const fix = fixFor(job.job_number)
+                  const comment = has197 ? [(
+                    <tr key={`${d.key}-comment`}>
+                      <td colSpan={cols} className="px-3 pb-2">
+                        <div style={{ position: 'sticky', left: 0, boxSizing: 'border-box', ...(scrollW ? { width: scrollW - 24 } : {}) }}>
+                          <ProcedureComment
+                            tone="hd" testId="wo-line-comment" disabled={!canEdit}
+                            value={d.detail ?? ''} onChange={v => update(d.key, { detail: v })}
+                            fix={fix?.fix ?? null} fixSource={fix?.source ?? null}
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  )] : []
+                  return [(
                     <tr key={d.key} style={{ borderTop: `1px solid ${BORDER}` }}>
                       <td className="px-3 py-2">
                         <span
@@ -792,8 +839,8 @@ export default function WorkOrderLineItems({
                         </td>
                       )}
                     </tr>
-                  )
-                  })]
+                  ), ...comment]
+                  }), ...work]
                 })}
               </tbody>
             </table>

@@ -11,6 +11,7 @@ import { PARENTS } from '@/lib/segments/parent'
 import { SEGMENT_SELECT, shapeSegments } from '@/lib/segments/select'
 import { pricingModeOf } from '@/components/shared/segments'
 import type { PhotoWithUrl } from '@/components/work-orders/WorkOrderPhotos'
+import { viewedLine } from '@/lib/document-views'
 
 export const metadata = { title: 'Work Order — National Wrench Index Suite™' }
 
@@ -119,6 +120,12 @@ export default async function WorkOrderDetailPage({
             {' · '}{unitLabelFor(wo)}
             {wo.po_number ? ` · PO ${wo.po_number}` : ''}
           </p>
+          {/* Opened by the customer (migration 199), the invoice's pattern. */}
+          {(() => {
+            const r = wo as unknown as Record<string, unknown>
+            const line = viewedLine(r, Number(r.segments_times_sent ?? 0) > 0)
+            return line ? <p data-testid="wo-viewed" className="text-white/40 text-xs mt-1">{line}</p> : null
+          })()}
         </div>
 
         {waiting && (

@@ -11,6 +11,7 @@ import { READING_COLUMNS, readingsFromBody, withoutMissingReadings } from '@/lib
 import { isInvoiceLocked, lockedMessage, changedAfterSendFields, isDeletableDraft, deleteRefusedMessage } from '@/lib/hd/invoice-lock'
 import { reverseInvoiceStock, reconcileInvoiceStock } from '@/lib/inventory/ledger'
 import { serverPricedUpdate } from '@/lib/hd/invoice-edit-server'
+import { blocksOrNull, parseProcedureBlocks, withoutMissing197 } from '@/lib/hd/procedures'
 import { loadHdShopExtras } from '@/lib/hd/hd-extras-load'
 import { hdLaborRateFrom } from '@/lib/hd/labor-rate'
 import { HD_INVOICE_STATUSES } from '../list'
@@ -56,6 +57,10 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 
   // The terms are recorded once, when the invoice is sent - never set by an edit.
   delete body.terms_snapshot
+  // Migration 197. print_procedures is only ever a real true; the job write-ups are
+  // stored cleaned (lib/hd/procedures), never raw.
+  if ('print_procedures' in body) body.print_procedures = body.print_procedures === true
+  if ('job_work_performed' in body) body.job_work_performed = blocksOrNull(parseProcedureBlocks(body.job_work_performed))
   // A discount (migration 168) is stored only as a well-formed record whose parts add up.
   const discountError = checkDiscountWrite(body)
   if (discountError) return NextResponse.json({ error: discountError }, { status: 400 })
@@ -237,6 +242,22 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       .eq('user_id', user.id)
       .select()
       .single())
+  }
+
+  // Migration 197 not applied: the toggle or a write-up cannot be stored. Refused with
+  // the reason when it carries something; an empty key just drops.
+  if (error) {
+    const r = withoutMissing197(update, error)
+    if (r && 'error' in r) return NextResponse.json({ error: r.error }, { status: 409 })
+    if (r) {
+      ;({ data, error } = await supabase
+        .from('hd_invoices')
+        .update(r.row)
+        .eq('id', id)
+        .eq('user_id', user.id)
+        .select()
+        .single())
+    }
   }
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })

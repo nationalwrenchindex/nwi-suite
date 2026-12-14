@@ -40,6 +40,8 @@ import { lastKnownHours } from '@/lib/hd/unit-hours'
 import { readHandoffCustomer } from '@/lib/hd/qw-handoff'
 import { estimateLabel, readLaborEstimate, type LaborEstimate } from '@/lib/labor-estimate'
 import { parseAnalysis, stripLaborLines } from '@/lib/hd/qw-analysis'
+import ProcedureComment, { WorkPerformedBox } from '@/components/hd/ProcedureComment'
+import { cleanProcedure, recentQwFix } from '@/lib/hd/procedures'
 import {
   DiscountEditor, draftFrom, discountFromDraft, type DiscountDraft,
 } from '@/components/shared/DiscountEditor'
@@ -83,6 +85,9 @@ interface LineItem {
   /** The AI's stated range these hours started from (QuickWrench): the line reads
    *  ESTIMATED. Stored in the quote's line_items JSONB; never in the customer's copy. */
   labor_estimate?: LaborEstimate
+  /** The line's comment / procedure (migration 197). Shop and invoice only: the quote
+   *  approval page's allowlist never carries it. */
+  detail?: string
 }
 
 /** A labor line priced at a rate: its hours times the rate, low and high. */
@@ -252,7 +257,11 @@ function withQuote<T extends Record<string, unknown>>(q: Record<string, unknown>
 
 // ─── Main Component ──────────────────────────────────────────────────────────
 
-export default function QuoteForm({ initial = null }: { initial?: Record<string, unknown> | null }) {
+export default function QuoteForm({ initial = null, savedQwFix = null }: {
+  initial?: Record<string, unknown> | null
+  /** The COMMON FIX of the newest QuickWrench result saved on this quote (edit only). */
+  savedQwFix?: { fix: string; source: string } | null
+}) {
   const router = useRouter()
   const editing = initial != null
   const quoteId = editing ? String(initial.id) : null
@@ -290,6 +299,11 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
     editing && Array.isArray(initial.line_items) ? initial.line_items as LineItem[] : [])
   const [qwAvailable, setQwAvailable]     = useState(false)
   const [qwPulledNote, setQwPulledNote]   = useState('')
+  // Procedures (migration 197): the quote's write-up, and the fix a line's box pulls -
+  // the quote's own saved QuickWrench result first, else this browser's last one.
+  const [workPerformed, setWorkPerformed] = useState(() => editing ? String(initial.work_performed ?? '') : '')
+  const [browserQwFix, setBrowserQwFix]   = useState<{ fix: string; source: string } | null>(null)
+  const lineFix = savedQwFix ?? browserQwFix
   // A number typed in the line's Part Number box, handed to the lookup by "Lookup".
   const [partLookup, setPartLookup]       = useState<{ text: string; nonce: number } | null>(null)
 
@@ -488,6 +502,7 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
         const age = Date.now() - new Date(stored.timestamp).getTime()
         setQwAvailable(age < 24 * 60 * 60 * 1000)
       }
+      setBrowserQwFix(recentQwFix(raw))
     } catch {}
   }, [])
 
@@ -1106,6 +1121,10 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
     setLineItems(l => l.filter(i => i.id !== id))
   }
 
+  function updateLineDetail(id: string, value: string) {
+    setLineItems(l => l.map(i => i.id === id ? { ...i, detail: value } : i))
+  }
+
   // ── Save ──
   async function save(status: 'draft' | 'sent') {
     if (!form.customer_name.trim()) { setToast('Customer name is required.'); return }
@@ -1205,7 +1224,13 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
         ...(editing || form.vehicle_odometer.trim() ? { vehicle_odometer: form.vehicle_odometer.trim() || null } : {}),
         complaint:         form.complaint || null,
         diagnosis:         form.diagnosis || null,
-        line_items:        lineItems,
+        // Each line's comment trimmed; an empty one is not stored at all.
+        line_items:        lineItems.map(({ detail, ...rest }) => {
+          const d = cleanProcedure(detail)
+          return d ? { ...rest, detail: d } : rest
+        }),
+        // Migration 197. The quote's write-up; null clears it.
+        work_performed:    cleanProcedure(workPerformed),
         labor_rate:        form.labor_rate,
         subtotal_labor:    parseFloat(subtotalLabor.toFixed(2)),
         subtotal_parts:    parseFloat(subtotalParts.toFixed(2)),
@@ -1799,8 +1824,8 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
                 <span />
               </div>
               {lineItems.map(item => (
+                <div key={item.id} data-testid="hd-quote-line" style={{ borderBottom: '1px solid #F3F4F6' }}>
                 <div
-                  key={item.id}
                   className="grid grid-cols-[1fr_110px_80px_90px_28px] md:grid-cols-[1fr_90px_110px_80px_90px_28px] items-center px-4 py-3 gap-2"
                   style={{ borderBottom: `1px solid #F9FAFB` }}
                 >
@@ -1879,6 +1904,15 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
                     </svg>
                   </button>
                 </div>
+                {/* The line's comment / procedure (migration 197), with its QuickWrench box. */}
+                <div className="px-4 pb-3">
+                  <ProcedureComment
+                    tone="paper" testId="hd-quote-line-comment"
+                    value={item.detail ?? ''} onChange={v => updateLineDetail(item.id, v)}
+                    fix={lineFix?.fix ?? null} fixSource={lineFix?.source ?? null}
+                  />
+                </div>
+                </div>
               ))}
             </div>
           ) : (
@@ -1886,6 +1920,13 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
               <p className="text-sm" style={{ color: MUTED }}>No line items yet — add labor or parts above</p>
             </div>
           )}
+
+          {/* The quote's write-up (migration 197). Carried to job 1 of the work order and
+              to the invoice; printed only on an invoice with Print procedures on. */}
+          <WorkPerformedBox
+            tone="paper" label="Work performed / procedure" testId="hd-quote-work-performed"
+            value={workPerformed} onChange={setWorkPerformed}
+          />
 
           {/* Running totals */}
           <div className="flex justify-end mt-6">

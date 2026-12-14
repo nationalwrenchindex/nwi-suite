@@ -31,6 +31,7 @@ import { invoiceJobGroups } from '@/lib/hd/work-order-jobs'
 import { sourceQuoteNumber } from '@/lib/hd/invoice-source'
 import { addressLine } from '@/lib/hd/address-print'
 import { exemptionPrintLine, parseExemption } from '@/lib/tax-exemption'
+import { customerInvoiceProcedures, parseProcedureBlocks } from '@/lib/hd/procedures'
 
 /** Everything interpolated into the HTML below goes through this first. */
 function esc(v: unknown): string {
@@ -58,6 +59,8 @@ interface LineItem {
   /** The work order job this line came from (migration 177), on multi-job invoices. */
   job?: number
   job_label?: string
+  /** The line's procedure (197). Present only when the invoice prints procedures. */
+  detail?: string
 }
 
 function fmt(n: number | null | undefined) {
@@ -78,14 +81,17 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const hasAccess = (await checkHDAccess(user.id)) || (await reeferStandaloneCan(user.id, 'reefer_invoices'))
   if (!hasAccess) return new NextResponse('HD subscription required', { status: 403 })
 
-  const { data: inv, error } = await supabase
+  const { data: invRow, error } = await supabase
     .from('hd_invoices')
     .select('*')
     .eq('id', id)
     .eq('user_id', user.id)
     .single()
 
-  if (error || !inv) return new NextResponse('Not found', { status: 404 })
+  if (error || !invRow) return new NextResponse('Not found', { status: 404 })
+  // The customer's copy: procedures (migration 197) only when the invoice prints them -
+  // otherwise every line comment and job write-up is removed before anything renders.
+  const inv = customerInvoiceProcedures(invRow as Record<string, unknown>) as typeof invRow
   // The quote a directly-billed invoice came from, so the print cites it.
   const quoteNumber = await sourceQuoteNumber(supabase, inv as Record<string, unknown>)
 
@@ -186,10 +192,13 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
   const items: LineItem[] = Array.isArray(inv.line_items) ? inv.line_items : []
 
+  // A line's procedure, under its description. Present only when the invoice prints them.
+  const procHtml = (d: unknown) => typeof d === 'string' && d.trim()
+    ? `<br><small data-testid="line-procedure-print" style="color:#555;white-space:pre-line">${esc(d.trim())}</small>` : ''
   const lineRow = (item: LineItem) => {
     if (item.type === 'labor') {
       return `<tr>
-        <td>${esc(item.description)}</td>
+        <td>${esc(item.description)}${procHtml(item.detail)}</td>
         <td>Labor</td>
         <td>${esc(item.mobile_hours ?? 0)} hrs</td>
         <td>${fmt(inv.labor_rate)}/hr</td>
@@ -197,7 +206,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       </tr>`
     }
     return `<tr>
-      <td>${esc(item.description)}${item.part_number ? `<br><small style="color:#666">${esc(item.part_number)}</small>` : ''}</td>
+      <td>${esc(item.description)}${item.part_number ? `<br><small style="color:#666">${esc(item.part_number)}</small>` : ''}${procHtml(item.detail)}</td>
       <td>Parts</td>
       <td>${esc(item.quantity ?? 1)} ea</td>
       <td>${fmt(item.unit_cost)}</td>
@@ -449,6 +458,13 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       ${lineRows}
     </tbody>
   </table>
+
+  ${(() => {
+    const blocks = parseProcedureBlocks((inv as { job_work_performed?: unknown }).job_work_performed)
+    if (!blocks.length) return ''
+    return `<div class="section" data-testid="work-performed-print"><h3 style="font-size:12px;text-transform:uppercase;letter-spacing:0.08em;color:#555;margin:16px 0 6px">Work Performed</h3>${blocks.map(b =>
+      `<div style="border:1px solid #E5E7EB;border-radius:6px;padding:8px 10px;margin-bottom:6px">${b.label ? `<p style="font-weight:700;margin:0 0 4px">${esc(b.label)}</p>` : ''}<p style="margin:0;white-space:pre-line">${esc(b.text)}</p></div>`).join('')}</div>`
+  })()}
 
   <div class="totals">
     <div class="totals-box">

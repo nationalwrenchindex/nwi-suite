@@ -9,6 +9,7 @@
 // has that carve-out for /hd/invoices/pay; this page needs the same one, added in
 // src/app/hd/layout.tsx.
 
+import ViewBeacon from '@/components/shared/ViewBeacon'
 import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
 import { createServiceClient } from '@/lib/supabase/service'
@@ -84,6 +85,8 @@ export default async function HDPublicQuotePage(
   return (
     <div className="min-h-dvh" style={{ background: 'var(--hd-bg)' }}>
       <HDQuoteApprovalClient quote={quote} businessName={business} />
+      {/* One customer open, counted from the browser (lib/document-views, migration 199). */}
+      <ViewBeacon url={`/api/hd/quotes/public/${token}/view`} />
       <footer className="pb-10 text-center">
         <p className="text-xs" style={{ color: 'var(--hd-text-faint)' }}>
           {business}

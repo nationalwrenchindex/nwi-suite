@@ -18,6 +18,8 @@ export interface WorkOrderJob {
   job_number: number
   description: string | null
   status: JobStatus
+  /** The job's write-up (migration 197). Absent before 197. */
+  work_performed?: string | null
 }
 
 const r2 = (n: number): number => Math.round(n * 100) / 100

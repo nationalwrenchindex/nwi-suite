@@ -54,6 +54,8 @@ export default async function WorkOrderDetailPage({
   ])
 
   if (!wo) notFound()
+  // A DRAFT is not a work order yet (lib/hd/work-order-draft): it opens in the form.
+  if ((wo as { status?: unknown }).status === 'draft') redirect(`/hd/work-orders?draft=${id}`)
 
   // THE QUOTE'S RECORDED UNIT, for a work order made before migration 159 gave the
   // work order its own year / truck / VIN columns. The document chain's value wins

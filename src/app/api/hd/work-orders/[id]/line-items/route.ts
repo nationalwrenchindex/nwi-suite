@@ -14,6 +14,7 @@ import { isMissingRepairItemColumn, isUuid, usableCardIds, withoutRepairItem } f
 import { workOrderLinesTaxUpdate } from '@/lib/hd/work-order-tax-refresh'
 import { loadHdShopExtras } from '@/lib/hd/hd-extras-load'
 import type { WorkOrderLineRow } from '@/lib/hd/wo-to-invoice'
+import { cleanProcedure, withoutMissing197 } from '@/lib/hd/procedures'
 
 export const dynamic = 'force-dynamic'
 
@@ -65,14 +66,14 @@ export async function GET(
 
   // The jobs come with the lines. Before migration 177, jobs is [] and has_jobs false,
   // and the card shows one job holding every line, as the work order always was.
-  const { lines, jobs, hasJobs, error } = await loadLinesAndJobs(gate.supabase, workOrderId)
+  const { lines, jobs, hasJobs, has197, error } = await loadLinesAndJobs(gate.supabase, workOrderId)
 
   if (error) {
     console.error('[hd/work-orders/line-items GET]', error)
     return NextResponse.json({ error: error.message }, { status: 500 })
   }
 
-  return NextResponse.json({ line_items: lines, jobs, has_jobs: hasJobs, totals: totalsOf(lines) })
+  return NextResponse.json({ line_items: lines, jobs, has_jobs: hasJobs, has_197: has197, totals: totalsOf(lines) })
 }
 
 // PUT replaces the whole set rather than patching rows.
@@ -134,8 +135,21 @@ export async function PUT(
     if (sentJobs && !jobNumbers.has(n)) {
       return NextResponse.json({ error: `Line ${i + 1} names job ${n}, which is not on this work order.` }, { status: 400 })
     }
-    rows.push({ ...line, work_order_id: workOrderId })
+    // The line's comment (migration 197). Never priced, never part of normalizeLine,
+    // which LD segments share. Sent only by a card that has the column.
+    const detail = cleanProcedure((raw[i] as { detail?: unknown }).detail)
+    rows.push({ ...line, work_order_id: workOrderId, ...(detail ? { detail } : {}) })
     lineJob.push(sentJobs ? n : 1)
+  }
+
+  // Migration 197 missing and a comment or write-up was typed: refused before anything
+  // is deleted, so the tech keeps every line and re-saves once 197 is in.
+  const before197 = await loadLinesAndJobs(supabase, workOrderId)
+  if (!before197.error && !before197.has197) {
+    const typed = rows.some(r => r.detail) || (sentJobs ?? []).some(j => j.work_performed)
+    if (typed) {
+      return NextResponse.json({ error: 'Line comments and work performed need migration 197, which is not applied yet. Nothing was saved.' }, { status: 409 })
+    }
   }
 
   // The jobs, written before the lines so each line can point at its job's id.
@@ -180,9 +194,10 @@ export async function PUT(
       .insert(rs)
       .select(sel)
       .order('sort_order', { ascending: true })
-    let { data, error } = await insert(rows, `${base}, repair_item_id`)
+    const sel197 = before197.has197 ? ', detail' : ''
+    let { data, error } = await insert(rows, `${base}, repair_item_id${sel197}`)
     // Before 187: the same lines, without the card. Nothing else changes.
-    if (error && isMissingRepairItemColumn(error)) ({ data, error } = await insert(withoutRepairItem(rows), base))
+    if (error && isMissingRepairItemColumn(error)) ({ data, error } = await insert(withoutRepairItem(rows), `${base}${sel197}`))
 
     if (error) {
       console.error('[hd/work-orders/line-items PUT insert]', error)
@@ -193,13 +208,14 @@ export async function PUT(
 
   // Jobs the card no longer has, now that no line points at them.
   if (ids && sentJobs) await dropUnsentJobs(supabase, workOrderId, sentJobs)
-  const jobs = ids ? (await loadLinesAndJobs(supabase, workOrderId)).jobs : []
+  const after = ids ? await loadLinesAndJobs(supabase, workOrderId) : null
+  const jobs = after ? after.jobs : []
 
   // THE WORK ORDER'S OWN TAX follows its lines. Best-effort after the lines are saved:
   // a failure here is logged and never costs the tech the lines they just typed.
   const tax = await moveWorkOrderTax(supabase, gate.userId, workOrderId, before, lines, jobs)
 
-  if (lines.length === 0) return NextResponse.json({ line_items: [], jobs, has_jobs: !!ids, totals: totalsOf([]), work_order_tax: tax })
+  if (lines.length === 0) return NextResponse.json({ line_items: [], jobs, has_jobs: !!ids, has_197: before197.has197, totals: totalsOf([]), work_order_tax: tax })
 
   // ------------------------------------------------------------ ALLOCATE
   //
@@ -222,7 +238,7 @@ export async function PUT(
       err instanceof Error ? err.message : String(err))
   }
 
-  return NextResponse.json({ line_items: lines, jobs, has_jobs: !!ids, totals: totalsOf(lines), work_order_tax: tax })
+  return NextResponse.json({ line_items: lines, jobs, has_jobs: !!ids, has_197: before197.has197, totals: totalsOf(lines), work_order_tax: tax })
 }
 
 /**
@@ -265,7 +281,9 @@ function parseJobs(v: unknown): WorkOrderJob[] | { error: string } | null {
     if (!Number.isInteger(n) || n < 1) return { error: 'Every job needs a whole job number of 1 or more.' }
     if (out.some(o => o.job_number === n)) return { error: `Job ${n} is listed twice.` }
     const description = typeof j.description === 'string' && j.description.trim() ? j.description.trim() : null
-    out.push({ job_number: n, description, status: isJobStatus(j.status) ? j.status : 'open' })
+    // The job's write-up (197). A key the card did not send is left as it is on the row.
+    const work = 'work_performed' in j ? { work_performed: cleanProcedure(j.work_performed) } : {}
+    out.push({ job_number: n, description, status: isJobStatus(j.status) ? j.status : 'open', ...work })
   }
   return out
 }
@@ -294,14 +312,25 @@ async function writeJobs(
   const have = [...(existing.data ?? [])].sort((a, b) => Number(a.job_number) - Number(b.job_number))
   if (!sent && have.length > 0) return { ids: new Map([[1, String(have[0].id)]]) }
 
-  const want = sent ?? [{ job_number: 1, description: null, status: 'open' as const }]
-  const { data, error } = await supabase
+  const want: WorkOrderJob[] = sent ?? [{ job_number: 1, description: null, status: 'open' as const }]
+  const upsert = (rows: Array<Record<string, unknown>>) => supabase
     .from('hd_work_order_jobs')
-    .upsert(want.map(j => ({
-      work_order_id: workOrderId, user_id: userId, job_number: j.job_number,
-      description: j.description, status: j.status, updated_at: new Date().toISOString(),
-    })), { onConflict: 'work_order_id,job_number' })
+    .upsert(rows, { onConflict: 'work_order_id,job_number' })
     .select('id, job_number')
+  let jobRows: Array<Record<string, unknown>> = want.map(j => ({
+    work_order_id: workOrderId, user_id: userId, job_number: j.job_number,
+    description: j.description, status: j.status, updated_at: new Date().toISOString(),
+    ...('work_performed' in j ? { work_performed: j.work_performed ?? null } : {}),
+  }))
+  let { data, error } = await upsert(jobRows)
+  // Before 197: the same jobs without the write-up. A typed one was refused earlier.
+  if (error) {
+    const stripped = jobRows.map(r => withoutMissing197(r, error))
+    if (stripped.every(s => s && 'row' in s)) {
+      jobRows = stripped.map(s => (s as { row: Record<string, unknown> }).row)
+      ;({ data, error } = await upsert(jobRows))
+    }
+  }
   if (error) return { error: error.message, status: 500 }
   return { ids: new Map((data ?? []).map(r => [Number(r.job_number), String(r.id)])) }
 }

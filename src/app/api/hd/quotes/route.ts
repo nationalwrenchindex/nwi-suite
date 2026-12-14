@@ -1,3 +1,4 @@
+import { withoutMissing197 } from '@/lib/hd/procedures'
 import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { checkHDAccess, reeferStandaloneCan } from '@/lib/hd-access'
@@ -164,6 +165,16 @@ export async function POST(req: NextRequest) {
     if ('error' in r) return NextResponse.json({ error: r.error }, { status: 409 })
     quoteRow = r.row
     ;({ data, error } = await supabase.from('hd_quotes').insert(quoteRow).select().single())
+  }
+
+  // Migration 197 not applied: an empty write-up drops its key; a typed one is refused.
+  {
+    const r = withoutMissing197(quoteRow, error)
+    if (r && 'error' in r) return NextResponse.json({ error: r.error }, { status: 409 })
+    if (r) {
+      quoteRow = r.row
+      ;({ data, error } = await supabase.from('hd_quotes').insert(quoteRow).select().single())
+    }
   }
 
   // Migration 140 is applied by hand and a preview deploy runs against the same

@@ -1,3 +1,5 @@
+import { blocksOrNull, parseProcedureBlocks, withoutMissing197 } from '@/lib/hd/procedures'
+import { MIGRATION_197_COLUMNS } from '@/lib/hd/work-order-jobs'
 import { NextResponse, type NextRequest } from 'next/server'
 import { isMissingServiceCallColumn } from '@/lib/hd/hd-extras'
 import { isMissingReadingColumn, READING_COLUMNS, readingsFromBody, withoutMissingReadings } from '@/lib/hd/unit-hours'
@@ -186,6 +188,14 @@ export async function POST(req: NextRequest) {
   delete (invoiceBody as Record<string, unknown>).tax_exemption
   if (exemption.value) (invoiceBody as Record<string, unknown>).tax_exemption = exemption.value
 
+  // Migration 197: the job write-ups carried from the work order or the quote, cleaned;
+  // print_procedures only ever a real true (default false: procedures do not print).
+  {
+    const ib = invoiceBody as Record<string, unknown>
+    if ('job_work_performed' in ib) ib.job_work_performed = blocksOrNull(parseProcedureBlocks(ib.job_work_performed))
+    if ('print_procedures' in ib) ib.print_procedures = ib.print_procedures === true
+  }
+
   const baseRow   = { ...invoiceBody, user_id: user.id, invoice_number, unit_id: docLinks.unit_id, fleet_account_id: docLinks.fleet_account_id }
   const insertRow = { ...baseRow, parts_cost: costing.parts_cost, parts_sell: costing.parts_sell }
 
@@ -205,6 +215,18 @@ export async function POST(req: NextRequest) {
       for (const k of READING_COLUMNS) if (!(k in r.row)) delete row[k]
     }
     ;({ data, error } = await supabase.from('hd_invoices').insert(insertRow).select().single())
+  }
+
+  // Migration 197 not applied: empty procedure keys drop; carried text is refused, never lost.
+  {
+    const r = withoutMissing197(insertRow, error)
+    if (r && 'error' in r) return NextResponse.json({ error: r.error }, { status: 409 })
+    if (r) {
+      for (const row of [baseRow, insertRow] as Array<Record<string, unknown>>) {
+        for (const k of MIGRATION_197_COLUMNS) if (!(k in r.row)) delete row[k]
+      }
+      ;({ data, error } = await supabase.from('hd_invoices').insert(insertRow).select().single())
+    }
   }
 
   if (error && isMissingServiceCallColumn(error)) {

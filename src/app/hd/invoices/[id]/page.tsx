@@ -26,6 +26,9 @@ import { isInvoiceLocked, holdsOlderCopy, lastSentAt, isDeletableDraft, canCusto
 import { CUSTOMER_RETURN_REASON, negativeStockWarning } from '@/lib/inventory/ledger'
 import ReturnPartsPanel from './ReturnPartsPanel'
 import { exemptionPrintLine, parseExemption } from '@/lib/tax-exemption'
+import PrintProceduresToggle from './PrintProceduresToggle'
+import WorkPerformedPrint, { LineProcedurePrint } from '@/components/hd/WorkPerformedPrint'
+import { hasProcedures } from '@/lib/hd/procedures'
 
 const ORANGE = '#FF6600'
 const BLUE   = '#2969B0'
@@ -52,6 +55,8 @@ interface LineItem {
   /** The work order job this line came from (migration 177), on multi-job invoices. */
   job?: number
   job_label?: string
+  /** The line's procedure (migration 197). The shop always sees it here. */
+  detail?: string
 }
 
 /** "Subtotal" then the discount and its reason - nothing at all when there is none. */
@@ -157,6 +162,10 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
   const invRecord = inv as Record<string, unknown>
 
   const items: LineItem[] = Array.isArray(inv.line_items) ? inv.line_items : []
+  // Migration 197: whether the customer's copy prints the procedures. The shop sees them
+  // here either way; off, they are hidden when this page is printed.
+  const printProcedures = invRecord.print_procedures === true
+  const showProcedureToggle = 'print_procedures' in invRecord && (printProcedures || hasProcedures(invRecord))
   // Grouped by work order job when there are two or more; otherwise one plain group,
   // so a single-job invoice renders exactly as before.
   const lineGroups = invoiceJobGroups(items) ?? [{ job: null, label: null, lines: items, subtotal: 0 }]
@@ -447,6 +456,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                         <div>
                           <span className="text-sm" style={{ color: '#1A1A1A' }}>{item.description}</span>
                           {item.part_number && <span className="block text-xs font-mono" style={{ color: 'var(--paper-muted)' }}>{item.part_number}</span>}
+                          <div className={printProcedures ? undefined : 'print:hidden'}><LineProcedurePrint detail={item.detail} /></div>
                         </div>
                         <span className="text-sm text-right" style={{ color: 'var(--paper-muted)' }}>
                           {item.type === 'labor' ? `${item.mobile_hours}h` : `${item.quantity}×`}
@@ -483,6 +493,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                           <div className="min-w-0">
                             <span className="text-sm" style={{ color: '#1A1A1A' }}>{item.description}</span>
                             {item.part_number && <span className="block text-xs font-mono" style={{ color: 'var(--paper-muted)' }}>{item.part_number}</span>}
+                            <div className={printProcedures ? undefined : 'print:hidden'}><LineProcedurePrint detail={item.detail} /></div>
                           </div>
                         </div>
                         <div className="flex items-center justify-between mt-2 text-xs" style={{ color: 'var(--paper-muted)' }}>
@@ -506,6 +517,16 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* Procedures (197): the jobs' write-ups, and whether the customer gets them. */}
+            {showProcedureToggle && (
+              <PrintProceduresToggle invoiceId={String(inv.id)} initial={printProcedures}
+                locked={isInvoiceLocked(inv.status)}
+                lockedReason={isInvoiceLocked(inv.status) ? 'This invoice is locked, so the setting cannot change.' : null} />
+            )}
+            <div className={printProcedures ? undefined : 'print:hidden'}>
+              <WorkPerformedPrint blocks={invRecord.job_work_performed} />
             </div>
 
             {/* Totals */}

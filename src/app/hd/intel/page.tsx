@@ -63,6 +63,7 @@ export default async function IntelHubPage({
     .select('id, work_order_number, status, service_type, total_amount, created_at, completed_at')
     .eq('user_id', user.id)
     .eq('unit_id', selectedUnitId)
+    .neq('status', 'draft')
     .order('created_at', { ascending: false })
     .limit(20)
     : { data: null }

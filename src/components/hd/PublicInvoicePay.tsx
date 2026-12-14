@@ -26,6 +26,7 @@ import { shopTimeZone, fmtShopDate } from '@/lib/shop-time'
 import { invoiceJobGroups } from '@/lib/hd/work-order-jobs'
 import { Fragment } from 'react'
 import { exemptionPrintLine, parseExemption } from '@/lib/tax-exemption'
+import WorkPerformedPrint, { LineProcedurePrint } from '@/components/hd/WorkPerformedPrint'
 
 // The light "document" palette HD invoices use, not the dark HD suite chrome.
 const BG     = '#F4F5F7'
@@ -60,6 +61,8 @@ interface LineItem {
   /** The work order job this line came from (migration 177), on multi-job invoices. */
   job?:           number
   job_label?:     string
+  /** The line's procedure (197). On this page only when the invoice prints procedures. */
+  detail?:        string
 }
 
 interface Props {
@@ -270,6 +273,7 @@ export default function PublicInvoicePay({ invoice: inv, branding }: Props) {
                         <p className="text-xs mt-0.5" style={{ color: FAINT }}>
                           {Number(item.mobile_hours ?? 0)}h × {fmt(inv.labor_rate)}/hr
                         </p>
+                        <LineProcedurePrint detail={item.detail} color={MUTED} />
                       </div>
                       <span className="text-sm font-semibold flex-shrink-0" style={{ color: TEXT }}>{fmt(item.amount)}</span>
                     </div>
@@ -297,6 +301,7 @@ export default function PublicInvoicePay({ invoice: inv, branding }: Props) {
                         <p className="text-xs mt-0.5" style={{ color: FAINT }}>
                           {Number(item.quantity ?? 0)} × {fmt(item.unit_cost)}
                         </p>
+                        <LineProcedurePrint detail={item.detail} color={MUTED} />
                       </div>
                       <span className="text-sm font-semibold flex-shrink-0" style={{ color: TEXT }}>{fmt(item.amount)}</span>
                     </div>
@@ -317,6 +322,10 @@ export default function PublicInvoicePay({ invoice: inv, branding }: Props) {
             {items.length === 0 && (
               <p className="text-sm mb-5" style={{ color: FAINT }}>No line items on this invoice.</p>
             )}
+
+            {/* The job write-ups (197). Present in this payload only when the invoice
+                prints procedures (lib/hd/invoice-token). */}
+            <WorkPerformedPrint blocks={inv.job_work_performed} text={TEXT} muted={FAINT} border={BORDER} />
 
             {/* Totals */}
             <div className="flex justify-end mb-6">

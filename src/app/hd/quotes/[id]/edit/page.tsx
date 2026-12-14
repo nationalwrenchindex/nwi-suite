@@ -4,6 +4,8 @@ import { createClient } from '@/lib/supabase/server'
 import { checkHDAccess, reeferStandaloneCan } from '@/lib/hd-access'
 import { isQuoteEditable, quoteLockReason } from '@/lib/hd/quote-edit'
 import QuoteForm from '../../QuoteForm'
+import { loadSnapshots } from '@/lib/hd/diagnostic-snapshots'
+import { savedQwFix } from '@/lib/hd/procedures'
 
 export const metadata = { title: 'Edit Quote — NWI HD Suite' }
 
@@ -44,5 +46,7 @@ export default async function EditQuotePage({ params }: { params: Promise<{ id: 
     )
   }
 
-  return <QuoteForm initial={q as Record<string, unknown>} />
+  // The quote's own saved QuickWrench results feed each line's "common fix" box.
+  const snapshots = await loadSnapshots(supabase, { quoteId: id })
+  return <QuoteForm initial={q as Record<string, unknown>} savedQwFix={savedQwFix(snapshots)} />
 }

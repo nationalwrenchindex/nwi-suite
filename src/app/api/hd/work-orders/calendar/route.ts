@@ -32,6 +32,7 @@ export async function GET(req: NextRequest) {
       fleet_account:hd_fleet_accounts(fleet_name)
     `)
     .eq('user_id', user.id)
+    .neq('status', 'draft') // a draft is not on the schedule until it is saved
     .gte('scheduled_at', start)
     .lt('scheduled_at', end)
     .order('scheduled_at')
