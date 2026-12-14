@@ -1943,7 +1943,8 @@ export function QuoteTab({
               mileage and the service call fee inside the subtotal, tax one row per bucket.
               This printed one combined "Tax (x%)" line and no extras at all. */}
           <div className="pt-3 mt-2 border-t border-dark-border">
-            <DocumentTotals money={docMoney} markupText={`${markupPct}%`} laborHours={totalLaborHours} taxPct={taxPct} />
+            <DocumentTotals money={docMoney} markupText={`${markupPct}%`} laborHours={totalLaborHours} taxPct={taxPct}
+              mixedMarkup={allIncludedParts.some(p => { const pm = partMarkupOf(p); return pm !== null && pm !== markupPct })} />
           </div>
         </div>
       </div>

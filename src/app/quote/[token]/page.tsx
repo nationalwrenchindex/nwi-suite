@@ -404,12 +404,23 @@ export default async function PublicQuotePage(
             </>
           ) : (
             <>
-              {q.parts_subtotal != null && q.parts_subtotal > 0 && (
-                <div className="flex justify-between text-sm">
-                  <span className="text-white/60">Parts</span>
-                  <span className="text-white">{fmt(q.parts_subtotal * (1 + (q.parts_markup_percent ?? 0) / 100))}</span>
-                </div>
-              )}
+              {/* THE PARTS LINES SUMMED (Dec 13), the figures printed above. This was
+                  parts_subtotal x (1 + markup): re-deriving from the base lands a cent off
+                  the lines the customer just read. Only a quote with no parts lines
+                  (none on file today) falls back to the stored base and markup. */}
+              {(() => {
+                const partsShown = partsItems.length > 0
+                  ? Math.round(partsItems.reduce((s, li) => s + Number(li.total ?? 0), 0) * 100) / 100
+                  : q.parts_subtotal != null && q.parts_subtotal > 0
+                    ? q.parts_subtotal * (1 + (q.parts_markup_percent ?? 0) / 100)
+                    : 0
+                return partsShown > 0 ? (
+                  <div className="flex justify-between text-sm" data-testid="parts-total-row">
+                    <span className="text-white/60">Parts</span>
+                    <span className="text-white">{fmt(partsShown)}</span>
+                  </div>
+                ) : null
+              })()}
               {q.labor_subtotal != null && q.labor_subtotal > 0 && (
                 <div className="flex justify-between text-sm">
                   <span className="text-white/60">
