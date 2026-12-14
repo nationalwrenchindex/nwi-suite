@@ -101,6 +101,11 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
   // '*', so a key the database lacks (an unapplied migration) is simply not written.
   const update: Record<string, unknown> = {}
   for (const k of REFRESH_KEYS) if (k in built.payload && k in stored) update[k] = built.payload[k]
+  // Migration 197: the jobs' write-ups as the work order holds them now. The payload
+  // omits the key when no job has one, which here means "none" - a write-up cleared on
+  // the work order clears on the invoice. print_procedures is the invoice's own choice
+  // and is never touched by a refresh.
+  if ('job_work_performed' in stored) update.job_work_performed = built.payload.job_work_performed ?? null
 
   // Every work order line save deletes and re-inserts the rows, so the same lines come
   // back with new ids. Lines that differ only in ids are the SAME lines: the stored

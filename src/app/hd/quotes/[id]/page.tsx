@@ -12,6 +12,7 @@ import { extrasDisplayRows, extrasFromDocument } from '@/lib/billable-extras'
 import { parseBreakdown, taxDisplayRows } from '@/lib/tax'
 import { discountPrintLabel, parseDiscount } from '@/lib/document-discount'
 import { exemptionPrintLine, parseExemption } from '@/lib/tax-exemption'
+import { cleanProcedure } from '@/lib/hd/procedures'
 
 const ORANGE = '#FF6600'
 const BLUE   = '#2969B0'
@@ -97,6 +98,35 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
 
         {/* Outside the document card on purpose: it is not part of the quote. */}
         <DiagnosticReference snapshots={snapshots} variant="paper" />
+
+        {/* Procedures (migration 197): shop only, never printed from here and never on the
+            customer's approval page. They carry to the work order and the invoice. */}
+        {(() => {
+          const lines = (Array.isArray(q.line_items) ? q.line_items : []) as Array<Record<string, unknown>>
+          const notes = lines.map(l => ({ d: String(l.description ?? ''), c: cleanProcedure(l.detail) })).filter(x => x.c)
+          const work = cleanProcedure((q as Record<string, unknown>).work_performed)
+          if (!notes.length && !work) return null
+          return (
+            <div className="print:hidden mb-4 rounded-xl px-5 py-4" data-testid="hd-quote-procedures"
+              style={{ background: '#FFFFFF', border: '1px dashed #D1D5DB' }}>
+              <p className="text-xs font-semibold uppercase tracking-widest mb-2" style={{ color: 'var(--paper-muted)' }}>
+                Procedures - shop only
+              </p>
+              {notes.map((n, i) => (
+                <div key={i} className="mb-2">
+                  <p className="text-sm font-semibold" style={{ color: '#1A1A1A' }}>{n.d}</p>
+                  <p className="text-sm whitespace-pre-line" style={{ color: '#374151' }}>{n.c}</p>
+                </div>
+              ))}
+              {work && (
+                <div>
+                  <p className="text-sm font-semibold" style={{ color: '#1A1A1A' }}>Work performed</p>
+                  <p className="text-sm whitespace-pre-line" style={{ color: '#374151' }}>{work}</p>
+                </div>
+              )}
+            </div>
+          )
+        })()}
 
         <div style={{ background: '#FFFFFF', borderRadius: 12, border: '1px solid #E5E7EB', padding: 32, marginBottom: 20 }}>
 

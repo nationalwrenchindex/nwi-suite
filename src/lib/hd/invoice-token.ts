@@ -13,6 +13,7 @@
 import { randomBytes } from 'node:crypto'
 import { readTechCertNote } from '@/lib/hd/compliance-footer'
 import { sourceQuoteNumber } from '@/lib/hd/invoice-source'
+import { customerInvoiceProcedures } from '@/lib/hd/procedures'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 // 32 bytes -> 64 hex chars, 256 bits of entropy. Overkill against brute force on
@@ -145,7 +146,9 @@ export async function getInvoiceByToken(
   const { note: techCertNote } = await readTechCertNote(svc, String(invoice.user_id))
 
   return {
-    invoice: { ...invoice, source_quote_number },
+    // Procedures (migration 197) only when the invoice prints them: otherwise every
+    // line's comment and the job write-ups are removed before the row leaves the server.
+    invoice: customerInvoiceProcedures({ ...invoice, source_quote_number }),
     branding: {
       business_name:       p.business_name       ?? null,
       hd_company_logo_url: p.hd_company_logo_url ?? null,

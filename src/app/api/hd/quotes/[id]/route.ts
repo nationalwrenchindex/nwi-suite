@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { checkHDAccess, reeferStandaloneCan } from '@/lib/hd-access'
 
 import { mintQuoteToken } from '@/lib/hd/quote-approval'
+import { withoutMissing197 } from '@/lib/hd/procedures'
 import { EDITABLE_QUOTE_STATUSES, isQuoteEditable, quoteEditUpdate, quoteLockReason } from '@/lib/hd/quote-edit'
 import { isMissingReadingColumn, readingsFromBody, withoutMissingReadings } from '@/lib/hd/unit-hours'
 import { checkDiscountWrite } from '@/lib/hd/hd-discount'
@@ -128,6 +129,15 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     if ('error' in r) return NextResponse.json({ error: r.error }, { status: 409 })
     update = r.row
     ;({ data, error } = await write(update))
+  }
+  // Migration 197 not applied: an empty write-up drops its key; a typed one is refused.
+  {
+    const r = withoutMissing197(update, error)
+    if (r && 'error' in r) return NextResponse.json({ error: r.error }, { status: 409 })
+    if (r) {
+      update = r.row
+      ;({ data, error } = await write(update))
+    }
   }
   // Migration 160 (tech_name) is applied by hand; the edit saves without the tech.
   if (error && /tech_name/i.test(error.message)) {

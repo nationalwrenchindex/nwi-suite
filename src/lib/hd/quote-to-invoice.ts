@@ -12,6 +12,7 @@
 
 import { readingsCarry } from '@/lib/hd/unit-hours'
 import { parseExemption } from '@/lib/tax-exemption'
+import { blocksFromQuote } from '@/lib/hd/procedures'
 
 export function invoiceBodyFromQuote(q: Record<string, unknown>): Record<string, unknown> {
   const corp = !!q.has_corp_address
@@ -49,7 +50,10 @@ export function invoiceBodyFromQuote(q: Record<string, unknown>): Record<string,
     ...readingsCarry(q),
     complaint:          q.complaint,
     diagnosis:          q.diagnosis,
+    // Each line's comment rides inside line_items (migration 197).
     line_items:         q.line_items,
+    // The quote's write-up, as the invoice's one procedure block - only when it has one.
+    ...(blocksFromQuote(q.work_performed).length ? { job_work_performed: blocksFromQuote(q.work_performed) } : {}),
     labor_rate:         q.labor_rate,
     parts_markup_percent: q.parts_markup_percent ?? null,
     subtotal_labor:     q.subtotal_labor,

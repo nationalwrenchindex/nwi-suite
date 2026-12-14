@@ -707,6 +707,7 @@ export default function WorkOrderDetail({ workOrder: wo, photos: initialPhotos, 
         workOrderId={workOrderId}
         canEdit={status !== 'invoiced'}
         laborRate={newLaborLineRate(wo.labor_rate, shopLaborRate)}
+        snapshots={diagnosticSnapshots}
         unit={{
           manufacturer: unitView.manufacturer,
           model:        unitView.model,

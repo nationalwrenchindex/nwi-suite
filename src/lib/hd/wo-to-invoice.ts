@@ -63,6 +63,7 @@ import { recordedTaxSettings, shiftCarriedTax } from '@/lib/hd/carried-tax'
 import { hdTaxableBase } from '@/lib/hd/document-tax'
 import { hdExemptSettings } from '@/lib/hd/document-exemption'
 import { parseExemption } from '@/lib/tax-exemption'
+import { blocksFromJobs, blocksOrNull, cleanProcedure } from '@/lib/hd/procedures'
 
 /** A row out of hd_work_order_line_items. */
 export interface WorkOrderLineRow {
@@ -80,6 +81,8 @@ export interface WorkOrderLineRow {
   job_id?: string | null
   /** Migration 187: the labor card the line came from. Absent before it. */
   repair_item_id?: string | null
+  /** Migration 197: the line's comment / procedure. Absent before it. */
+  detail?: string | null
 }
 
 /** A line as hd_invoices.line_items stores it. */
@@ -103,6 +106,9 @@ export interface InvoiceLine {
   job_label?: string
   /** The labor card a labor line came from. Present only when the work order line had one. */
   repair_item_id?: string
+  /** The line's comment / procedure (migration 197). Present only when it has one. The
+   *  customer sees it only when the invoice's print_procedures is on (lib/hd/procedures). */
+  detail?: string
 }
 
 const num = (v: unknown): number | null => {
@@ -143,6 +149,8 @@ export function invoiceLinesFromWorkOrder(
   for (const r of sorted) {
     const job = grouped ? jobOf(r) : undefined
     const jobKeys = job ? { job: job.job_number, job_label: jobLabel(job) } : {}
+    const detailText = cleanProcedure(r.detail)
+    const detailKeys = detailText ? { detail: detailText } : {}
     const kind = String(r.type ?? '').toLowerCase()
     const isLabor = kind === 'labor' || kind === 'labour'
     const description = (r.description ?? '').toString().trim()
@@ -172,6 +180,7 @@ export function invoiceLinesFromWorkOrder(
         amount: total ?? r2(hoursValue * rate),
         ...jobKeys,
         ...(typeof r.repair_item_id === 'string' && r.repair_item_id ? { repair_item_id: r.repair_item_id } : {}),
+        ...detailKeys,
       })
       continue
     }
@@ -199,6 +208,7 @@ export function invoiceLinesFromWorkOrder(
       mobile_hours: 0,
       amount: total ?? r2(quantity * unitForCustomer),
       ...jobKeys,
+      ...detailKeys,
     })
   }
 
@@ -630,6 +640,9 @@ export function buildInvoicePayload(
       discount,
       // The terms the quote recorded when it was sent, carried by the work order.
       terms_snapshot: wo.terms_snapshot ?? null,
+      // Each job's write-up (migration 197), only when one has text - so a database
+      // without 197 never sees the key from a work order that has none.
+      ...(() => { const b = blocksOrNull(blocksFromJobs(jobs)); return b ? { job_work_performed: b } : {} })(),
       status:         'unpaid',
       // Recorded on the invoice itself so a figure that came from Settings rather than
       // from the job is visible later, when someone asks why the tax is what it is.

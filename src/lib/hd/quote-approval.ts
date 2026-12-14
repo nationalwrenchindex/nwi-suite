@@ -40,6 +40,8 @@ import { serviceLocationFromQuote, workOrderNotesFromQuote } from '@/lib/hd/docu
 import { findUnitBySerialAndModel } from '@/lib/hd/unit-match-server'
 import { carrySnapshotsToWorkOrder } from '@/lib/hd/diagnostic-snapshots'
 import { parseExemption } from '@/lib/tax-exemption'
+import { cleanProcedure } from '@/lib/hd/procedures'
+import { isMissing197Column } from '@/lib/hd/work-order-jobs'
 
 /** 32 hex characters, the same shape LD's quote token uses. */
 export function generateQuoteToken(): string {
@@ -298,6 +300,8 @@ export function workOrderLinesFromQuote(
         markup_percent: null,
         total:          amount ?? Number((hours * rate).toFixed(2)),
         sort_order:     sort++,
+        // The line's comment (197), only when it has one.
+        ...detailOf(li),
         // The labor card the quote line was picked from (187). Checked against the
         // quote's owner before the insert; dropped there if it is not theirs.
         ...(isUuid((li as { repair_item_id?: unknown }).repair_item_id) ? { repair_item_id: (li as { repair_item_id?: string }).repair_item_id } : {}),
@@ -354,10 +358,17 @@ export function workOrderLinesFromQuote(
       markup_percent: unitCost != null ? markup : null,
       total:          amount ?? (quotedSell != null ? Number((quantity * quotedSell).toFixed(2)) : null),
       sort_order:     sort++,
+      ...detailOf(li),
     })
   }
 
   return rows
+}
+
+/** A quote line's comment (migration 197) as a work order line key, or nothing. */
+function detailOf(li: unknown): { detail?: string } {
+  const d = cleanProcedure((li as { detail?: unknown } | null)?.detail)
+  return d ? { detail: d } : {}
 }
 
 /** Postgres unique violation. Here it means this quote already has a work order. */
@@ -648,15 +659,36 @@ export async function createWorkOrderFromQuote(
     // Only cards the quote's owner may use survive; the rest become no card.
     const usable = await usableCardIds(supabase, userId, lines.map(l => l.repair_item_id))
     const rows = lines.map(l => ({ ...l, repair_item_id: isUuid(l.repair_item_id) && usable.has(l.repair_item_id) ? l.repair_item_id : null, work_order_id: wo.id }))
-    let { error: lineErr } = await supabase.from('hd_work_order_line_items').insert(rows)
+    let insertRows: Array<Record<string, unknown>> = rows
+    let { error: lineErr } = await supabase.from('hd_work_order_line_items').insert(insertRows)
     // Before 187: the same lines, without the card.
-    if (lineErr && isMissingRepairItemColumn(lineErr)) ({ error: lineErr } = await supabase.from('hd_work_order_line_items').insert(withoutRepairItem(rows)))
+    if (lineErr && isMissingRepairItemColumn(lineErr)) {
+      insertRows = withoutRepairItem(insertRows)
+      ;({ error: lineErr } = await supabase.from('hd_work_order_line_items').insert(insertRows))
+    }
+    // Before 197: the same lines without their comments. The quote still holds them, and
+    // the work order is real - losing it over a comment would be the wrong trade.
+    if (lineErr && isMissing197Column(lineErr, 'detail')) {
+      console.error('[hd quote->wo] line comments dropped - run migration 197', lineErr.message)
+      insertRows = insertRows.map(({ detail: _d, ...r }) => { void _d; return r })
+      ;({ error: lineErr } = await supabase.from('hd_work_order_line_items').insert(insertRows))
+    }
     if (lineErr) {
       console.error('[hd quote->wo] line items failed, work order kept:', lineErr.message)
       lineError = lineErr.message
     } else {
       lineCount = lines.length
     }
+  }
+
+  // The quote's write-up (197) becomes job 1's. Lines with no job sit on job 1 (the
+  // loader's rule), so the write-up lands under them. Never fails the conversion.
+  const quoteWork = cleanProcedure(quote.work_performed)
+  if (quoteWork) {
+    const { error: jobErr } = await supabase.from('hd_work_order_jobs').upsert({
+      work_order_id: wo.id, user_id: userId, job_number: 1, status: 'open', work_performed: quoteWork,
+    }, { onConflict: 'work_order_id,job_number' })
+    if (jobErr) console.error('[hd quote->wo] work performed not carried:', jobErr.message)
   }
 
   // The quote's QuickWrench snapshots (migration 196) travel with it, like tech_name:

@@ -49,6 +49,8 @@ export const QUOTE_EDIT_FIELDS = [
   'mileage_miles', 'mileage_rate', 'mileage_amount',
   'shop_supplies_percent_applied', 'shop_supplies_cap_applied', 'shop_supplies_fee',
   'notes', 'valid_until', 'customer_po_number', 'tech_name',
+  // Migration 197: the quote's write-up. Line comments ride in line_items.
+  'work_performed',
   // Migration 168. Checked by the route (checkDiscountWrite) before it is written.
   'discount',
 ] as const
