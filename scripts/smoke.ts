@@ -64,6 +64,9 @@ import { unitModelMatches } from '../src/lib/parts/narrow'
 import { FULLBAY_COLUMNS, parseCSV, preflightColumns } from '../src/lib/hd/import-columns'
 import { deliverHDDocument } from '../src/lib/hd/deliver-document'
 import { parseLaborEstimate, estimateLabel } from '../src/lib/labor-estimate'
+import { normaliseGuide } from '../src/lib/tech-guide'
+import { customerExemption } from '../src/lib/tax-exemption'
+import { draftFromExemption, exemptionFromDraft } from '../src/components/shared/TaxExemptionField'
 import { counterStockLines, wrongCountLabel, shownAvailable } from '../src/lib/parts/stock-display'
 
 loadEnv()
@@ -157,6 +160,9 @@ const created = {
   // BEFORE the work orders and units they point at.
   fleetManagerUsers: new Set<string>(),
   inspections: [] as Array<[string, string]>,
+  // Flow Lj: labor_adjustments rows (migration 200). Only ever made if SMOKE_OWNER_ID is
+  // a non-demo account, or if the demo CHECK failed to refuse one.
+  laborAdjustments: new Set<string>(),
 }
 
 async function del(table: string, id: string): Promise<void> {
@@ -277,6 +283,7 @@ async function cleanup(): Promise<void> {
   for (const id of created.fleetUnits)    await del('hd_units', id)
   for (const id of created.fleetAccounts) await del('hd_fleet_accounts', id)
   for (const id of created.equipmentCategories) await del('hd_equipment_categories', id)
+  for (const id of created.laborAdjustments) await del('labor_adjustments', id)
   // Customers last: an HD document may still have been pointing at one.
   for (const id of created.customers)     await del('customers', id)
 
@@ -7131,6 +7138,7 @@ async function main(): Promise<void> {
     await flowUnitLinkReason()
     await flowImportPreflight()
     await flowPc()
+    await flowLj()
   } finally {
     await cleanup()
   }
@@ -7402,3 +7410,124 @@ main()
     table()
     process.exit(rows.some(r => !r.ok) ? 1 : 0)
   })
+
+// ═══════════════════════════════════════════════════════════════════════════
+// FLOW Lj - C5: LD typed job, AI hours overridden and recorded, exemption from the customer
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// Brief F C5, Dec 14, 2026. Through the real routes as the shop:
+//   * a customer is made tax exempt on PARTS in Intel Hub (PUT /api/customers/[id]), and
+//     the read QuickWrench's Quote tab seeds from returns it as the customer's;
+//   * a TYPED job (category 'typed', no job card) saves with the AI's hours range from
+//     the real guide parser (1.0-2.0 -> 1.5) overridden to 2.2: the line bills 2.2 and
+//     keeps its ESTIMATED range; the quote stores the exemption and taxes no parts;
+//   * the override is detected and, for the demo/smoke account 4a8c046f, NOT recorded -
+//     the response says why; migration 200's CHECK refuses a row for it even written
+//     directly with the service key (FAILS if the table is missing: 200 not applied);
+//   * an exemption with no certificate is refused.
+// The typed-job box and the exemption box live on client-side tabs the suite cannot
+// render without a browser; that is said here, not hidden. The route is what they send to.
+
+async function flowLj(): Promise<void> {
+  const F = 'Lj LD typed job'
+  const DEMO = '4a8c046f-7db3-42bb-8422-fd47efb7678c'
+  const p = (await rest(`profiles?select=*&id=eq.${OWNER}`))[0] ?? {}
+  const d = documentDefaultsFrom(p as Record<string, unknown>)
+  const stamp = String(Date.now()).slice(-7)
+  const cert = `${MARK}-CERT-${stamp}`
+
+  // 1. The customer, exempt on parts, set once in Intel Hub.
+  const c = await api('POST', '/api/customers', { first_name: `${MARK}Exempt${stamp}`, last_name: 'Fleet', phone: `556${stamp}` })
+  const custId = (c.json.customer as { id?: string } | undefined)?.id
+  if (!record(F, 'a customer saves', (c.status === 201 || c.status === 200) && !!custId, `-> ${c.status}`)) return
+  created.customers.add(custId!)
+  const put = await api('PUT', `/api/customers/${custId}`, { tax_exempt_parts: true, tax_exempt_labor: false, tax_exempt_certificate: cert })
+  record(F, 'Intel Hub stores the exemption on the customer', put.status === 200, `-> ${put.status} ${String(put.json.error ?? '')}`)
+  const got = await api('GET', `/api/customers/${custId}`)
+  const fromCustomer = customerExemption(got.json.customer as Record<string, unknown>)
+  if (!record(F, 'the read the Quote tab seeds from returns it, from the customer',
+    !!fromCustomer && fromCustomer.parts && !fromCustomer.labor && fromCustomer.certificate === cert && fromCustomer.from === 'customer',
+    JSON.stringify(fromCustomer))) return
+  const exemption = exemptionFromDraft(draftFromExemption(fromCustomer))
+
+  // 2. The typed job, AI hours 1.0-2.0 (starts 1.5), billed 2.2.
+  const est = normaliseGuide({ hours_low: 1, hours_high: 2, parts: [] }).labor_estimate
+  const name = `${MARK} replace driver window regulator ${stamp}`
+  const save = await api('POST', '/api/quickwrench/quote', {
+    vehicle: { year: '2018', make: 'Ford', model: 'F-150', engine: '5.0L V8' },
+    job: { category: 'typed', categoryLabel: 'Typed job', name, hours: 2.2, typed: true },
+    jobs: [{ id: `typed:${name}`, category: 'typed', subtype: name, labor_hours: 2.2, labor_rate: d.laborRate,
+      parts: [{ name: `${MARK} window regulator`, qty: 1, unit_cost: 50, unit_price: r2(50 * (1 + d.markupPct / 100)) }],
+      notes: '', labor_estimate: est }],
+    extra_labor: [], parts: [],
+    labor_rate: d.laborRate, markup_percent: d.markupPct, tax_percent: d.taxPct,
+    travel_hours: 0, mileage_miles: 0, service_call_fee: 0,
+    customer_id: custId, customer_name: `${MARK}Exempt${stamp} Fleet`, customer_phone: `556${stamp}`,
+    send_sms: false, save_quote: true, tax_exemption: exemption,
+  })
+  const qId = save.json.quoteId as string | undefined
+  const logId = (save.json.quote as { id?: string } | undefined)?.id
+  if (logId) created.qwLogs.add(logId)
+  if (qId) created.quotes.add(qId)
+  if (!record(F, 'a quote with a typed job saves', save.status === 200 && !!qId, `-> ${save.status} ${JSON.stringify(save.json).slice(0, 160)}`)) return
+
+  const q = (await rest(`quotes?select=*&id=eq.${qId}`))[0] as Record<string, unknown>
+  const job0 = ((q.jobs ?? []) as Array<Record<string, unknown>>)[0] ?? {}
+  record(F, 'the typed job is stored as typed, in the words typed', job0.category === 'typed' && job0.subtype === name, `${job0.category} / ${job0.subtype}`)
+  const labor = ((q.line_items ?? []) as Array<Record<string, unknown>>).find(l => String(l.description ?? '').startsWith('Labor'))
+  const le = labor?.labor_estimate as Record<string, unknown> | undefined
+  record(F, 'the line bills the shop\'s 2.2 h, not the AI\'s 1.5', Number(labor?.quantity) === 2.2 && r2(Number(q.labor_subtotal)) === r2(2.2 * d.laborRate),
+    `${labor?.quantity} h, labor ${usd(q.labor_subtotal)}`)
+  record(F, 'and keeps its ESTIMATED range 1.0-2.0 (suggested 1.5)', !!le && Number(le.low) === 1 && Number(le.high) === 2 && Number(le.suggested) === 1.5, JSON.stringify(le ?? null))
+
+  const te = q.tax_exemption as Record<string, unknown> | null
+  record(F, 'the quote stores the customer\'s exemption and certificate', !!te && te.parts === true && te.labor === false && te.certificate === cert, JSON.stringify(te))
+  const bd = parseBreakdown(q.tax_breakdown)
+  record(F, 'no tax on parts', !!bd?.parts && bd.parts.taxed === false && Number(bd.parts.amount) === 0,
+    bd ? `parts taxed ${bd.parts?.taxed} ${usd(bd.parts?.amount)}, labor taxed ${bd.labor?.taxed} ${usd(bd.labor?.amount)}` : 'no breakdown')
+
+  // 3. The override: detected, and not recorded for the demo account.
+  const la = save.json.labor_adjustments as Record<string, unknown> | null | undefined
+  if (OWNER === DEMO) {
+    record(F, 'the override is detected and NOT recorded for 4a8c046f, saying why',
+      !!la && Number(la.overrides) === 1 && Number(la.recorded) === 0 && la.skipped === 'excluded account', JSON.stringify(la ?? null))
+  } else {
+    record(F, 'the override is recorded for this account', !!la && Number(la.overrides) === 1 && Number(la.recorded) === 1, JSON.stringify(la ?? null))
+  }
+  try {
+    const rows = await rest<{ id: string; user_id: string; ai_suggested: number; billed_hours: number }>(
+      `labor_adjustments?select=id,user_id,ai_suggested,billed_hours&document_id=eq.${qId}`)
+    for (const r of rows) created.laborAdjustments.add(r.id)
+    record(F, OWNER === DEMO ? 'no labor_adjustments row exists for the smoke quote' : 'its row holds AI 1.5 and billed 2.2',
+      OWNER === DEMO ? rows.length === 0 : rows.length === 1 && Number(rows[0].ai_suggested) === 1.5 && Number(rows[0].billed_hours) === 2.2,
+      JSON.stringify(rows))
+  } catch (e) {
+    record(F, 'labor_adjustments can be read (migration 200 applied)', false, e instanceof Error ? e.message : String(e))
+  }
+
+  // 4. The database refuses the demo account itself.
+  const direct = await fetch(`${SUPA}/rest/v1/labor_adjustments`, {
+    method: 'POST', headers: { ...SVC_H, Prefer: 'return=representation' },
+    body: JSON.stringify({ user_id: DEMO, job_description: `${MARK} demo check`, ai_low: 1, ai_high: 2, ai_suggested: 1.5, billed_hours: 2 }),
+  })
+  const dj = await direct.json().catch(() => ({})) as Record<string, unknown> | Array<Record<string, unknown>>
+  if (Array.isArray(dj)) for (const r of dj) if (r?.id) created.laborAdjustments.add(String(r.id))
+  const msg = Array.isArray(dj) ? 'row inserted' : String(dj.message ?? '')
+  record(F, '200\'s CHECK refuses a row for 4a8c046f even with the service key',
+    !direct.ok && /labor_adjustments_not_demo_chk/.test(msg),
+    direct.ok ? 'INSERTED - the CHECK is missing' : /does not exist|schema cache|could not find/i.test(msg) ? 'labor_adjustments missing: migration 200 not applied' : msg)
+
+  // 5. An exemption with no certificate is refused.
+  const bad = await api('POST', '/api/quickwrench/quote', {
+    vehicle: { year: '2018', make: 'Ford', model: 'F-150', engine: '5.0L V8' },
+    job: { category: 'typed', categoryLabel: 'Typed job', name, hours: 1 },
+    jobs: [{ id: 'typed:x', category: 'typed', subtype: name, labor_hours: 1, labor_rate: d.laborRate, parts: [], notes: '' }],
+    extra_labor: [], parts: [], labor_rate: d.laborRate, markup_percent: d.markupPct, tax_percent: d.taxPct,
+    travel_hours: 0, mileage_miles: 0, send_sms: false, save_quote: true,
+    tax_exemption: { parts: true, labor: false, certificate: '' },
+  })
+  const badLog = (bad.json.quote as { id?: string } | undefined)?.id
+  if (badLog) created.qwLogs.add(badLog)
+  if (typeof bad.json.quoteId === 'string') created.quotes.add(bad.json.quoteId)
+  record(F, 'an exemption with no certificate is refused, nothing saved', bad.status === 422 && !bad.json.quoteId, `-> ${bad.status} ${String(bad.json.error ?? '')}`)
+}

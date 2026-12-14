@@ -20,6 +20,10 @@ import { money } from '@/lib/format'
 import { splitCustomerName } from '@/lib/customer-name'
 import { enrichParts } from '@/lib/quickwrench-parts'
 import { estimateLabel, readLaborEstimate, tenthsMidpoint } from '@/lib/labor-estimate'
+import { customerExemption, exemptSettings, parseExemption, type TaxExemption } from '@/lib/tax-exemption'
+import TaxExemptionField, {
+  draftFromExemption, exemptionDraftError, exemptionFromDraft, type ExemptionDraft,
+} from '@/components/shared/TaxExemptionField'
 
 // ─── Job catalog ──────────────────────────────────────────────────────────────
 
@@ -182,6 +186,15 @@ const JOB_CATEGORIES = [
 
 const fmt = (n: number) =>
   money(n)
+
+/** "1.5h - estimated 1.0-2.0 hours", or "no hours given" - never an invented figure. */
+function guideHoursLabel(guide: TechGuide): string {
+  if (guide.labor_estimate) return `${guide.hours}h - ${estimateLabel(guide.labor_estimate)}`
+  return guide.hours > 0 ? `${guide.hours}h` : 'no hours given - enter them on the quote'
+}
+
+/** A job typed in the tech's own words (C5): not a catalog category. */
+const TYPED_JOB = { id: 'typed', label: 'Typed job' } as const
 
 function jobKey(j: SelectedJob): string {
   return `${j.category}:${j.name}`
@@ -853,9 +866,51 @@ function JobTypeTab({
 
   const cat = JOB_CATEGORIES.find(c => c.id === activeCat) ?? null
   const totalHours = selectedJobs.reduce((s, j) => s + j.hours, 0)
+  const typedCount = selectedJobs.filter(j => j.typed).length
+
+  // C5 (Dec 14, 2026): the job in the tech's own words, no job card - what HD has in
+  // its Symptom/Question box. Any number of them per quote. Its steps (or diagnostic
+  // procedure) and its hours come from the tech guide; the hours start at the AI
+  // range's midpoint, marked ESTIMATED, and the shop's own figure is what bills.
+  const [typedText, setTypedText] = useState('')
+  const [typedError, setTypedError] = useState<string | null>(null)
+  function addTyped() {
+    const name = typedText.trim().replace(/\s+/g, ' ')
+    if (!name) { setTypedError('Type the job being performed first.'); return }
+    const sj: SelectedJob = { category: TYPED_JOB.id, categoryLabel: TYPED_JOB.label, name, hours: 0, typed: true }
+    if (selectedJobs.some(s => jobKey(s) === jobKey(sj))) { setTypedError('That job is already on this quote.'); return }
+    onJobToggle(sj)
+    setTypedText('')
+    setTypedError(null)
+  }
 
   return (
     <div className="space-y-4">
+      {/* Typed job - plain words, no job card */}
+      <div className="nwi-card" data-testid="qw-typed-job">
+        <label htmlFor="qw-typed-job-input" className="nwi-label">Type the job being performed</label>
+        <div className="flex gap-2">
+          <input
+            id="qw-typed-job-input"
+            value={typedText}
+            onChange={e => { setTypedText(e.target.value); setTypedError(null) }}
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addTyped() } }}
+            placeholder="e.g. Replace driver side window regulator, or: grinding from front left when braking"
+            className="nwi-input flex-1"
+            maxLength={300}
+          />
+          <button type="button" onClick={addTyped}
+            className="px-4 rounded-lg bg-orange hover:bg-orange-hover text-white text-sm font-semibold whitespace-nowrap">
+            Add job
+          </button>
+        </div>
+        {typedError && <p className="text-danger text-xs mt-1.5">{typedError}</p>}
+        <p className="text-white/35 text-[11px] mt-1.5">
+          A repair or a symptom, in your own words. The tech guide gives the steps or the diagnostic procedure,
+          and the hours as an AI estimate you can change. Add as many as the quote needs.
+        </p>
+      </div>
+
       {/* Category grid */}
       <div className="grid grid-cols-3 sm:grid-cols-3 lg:grid-cols-9 gap-2">
         {JOB_CATEGORIES.map(c => {
@@ -938,7 +993,9 @@ function JobTypeTab({
               <p className="text-white font-semibold text-sm">
                 {selectedJobs.length} job{selectedJobs.length !== 1 ? 's' : ''} selected
               </p>
-              <span className="text-orange text-sm font-medium">{totalHours.toFixed(1)}h labor</span>
+              <span className="text-orange text-sm font-medium">
+                {totalHours.toFixed(1)}h labor{typedCount > 0 ? ` + ${typedCount} typed (hours from the guide)` : ''}
+              </span>
             </div>
             <div className="flex flex-wrap gap-1.5">
               {selectedJobs.map(j => (
@@ -976,7 +1033,9 @@ export function TechGuideContent({ guide, job, parts }: { guide: TechGuide; job:
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div className="nwi-card">
-        <p className="text-white/40 text-xs uppercase tracking-widest mb-3">Repair Steps</p>
+        <p className="text-white/40 text-xs uppercase tracking-widest mb-3" data-testid="qw-guide-steps-heading">
+          {guide.kind === 'diagnostic' ? 'Diagnostic Procedure' : 'Repair Steps'}
+        </p>
         <ol className="space-y-2">
           {guide.steps.map((step, i) => (
             <li key={i} className="flex gap-3">
@@ -1135,7 +1194,7 @@ export function TechGuideTab({
             <h2 className="font-condensed font-bold text-xl text-white tracking-wide">{j.name}</h2>
           </div>
           <span className="bg-white/5 border border-white/10 rounded-full px-3 py-1 text-xs text-white/60">
-            {guide.hours}h flat rate
+            {guideHoursLabel(guide)}
           </span>
         </div>
 
@@ -1185,7 +1244,7 @@ export function TechGuideTab({
                   <p className="font-semibold text-white text-sm">{j.name}</p>
                 </div>
                 <div className="flex items-center gap-2 flex-shrink-0">
-                  <span className="text-white/30 text-xs">{guide.hours}h</span>
+                  <span className="text-white/30 text-xs">{guideHoursLabel(guide)}</span>
                   <svg
                     className={`w-4 h-4 text-white/40 transition-transform ${isExp ? 'rotate-180' : ''}`}
                     fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"
@@ -1430,6 +1489,7 @@ export function QuoteTab({
   initialCustomerName  = '',
   initialCustomerPhone = '',
   customerId           = null,
+  initialExemption,
   workOrdersEnabled    = false,
 }: {
   vehicle:               QWVehicle | null
@@ -1453,8 +1513,28 @@ export function QuoteTab({
   initialCustomerPhone?: string
   /** The customer QuickWrench saved to Intel Hub - the quote is attached to them. */
   customerId?:           string | null
+  /** A reopened quote's own recorded exemption. Undefined: start from the customer's. */
+  initialExemption?:     TaxExemption | null
   workOrdersEnabled?:    boolean
 }) {
+  // THE TAX EXEMPTION (migration 198). It is set ONCE, on the customer in Intel Hub;
+  // this quote starts from it and the tech does nothing. QuickWrench ignored it until
+  // Dec 14, 2026 - every QuickWrench quote for an exempt customer was taxed unless the
+  // tech zeroed the rate by hand. The box below is the per-document override: a change
+  // there is this quote only, never the customer's account.
+  const [exDraft, setExDraft] = useState<ExemptionDraft>(() => draftFromExemption(initialExemption ?? null))
+  useEffect(() => {
+    if (initialExemption !== undefined) return          // a reopened quote keeps its own
+    if (!customerId) { setExDraft(draftFromExemption(null)); return }
+    let live = true
+    fetch(`/api/customers/${customerId}`)
+      .then(r => r.json())
+      .then(j => { if (live) setExDraft(draftFromExemption(customerExemption(j?.customer))) })
+      .catch(() => {})
+    return () => { live = false }
+  }, [customerId, initialExemption])
+  const exemption = exemptionFromDraft(exDraft)
+
   const [laborRate,     setLaborRate]     = useState(initialLaborRate)
   const [markupPct,     setMarkupPct]     = useState(initialMarkupPct)
   const [taxPct,        setTaxPct]        = useState(initialTaxPct)
@@ -1554,13 +1634,20 @@ export function QuoteTab({
   const jobBreakdowns = selectedJobs.map(j => {
     const key        = jobKey(j)
     const guide      = techGuides[key]
-    const laborHrs   = laborHourOverrides[key] ?? guide?.hours ?? j.hours
+    // The guide's hours when it gave some; a guide with no figure (0) leaves the job's
+    // own hours - a catalog job's card hours, a typed job's 0 for the tech to fill.
+    const guideHrs   = guide && guide.hours > 0 ? guide.hours : null
+    const laborHrs   = laborHourOverrides[key] ?? guideHrs ?? j.hours
+    // ESTIMATED: the AI range the line started from, wherever the hours came from the AI
+    // (a DTC result's range, or the tech guide's). The shop's typed figure is what bills;
+    // the range stays beside it, and both are recorded at save (lib/labor-adjustments).
+    const estimate   = j.labor_estimate ?? (guideHrs !== null ? guide?.labor_estimate ?? null : null)
     const desc       = laborDescOverrides[key] ?? j.name
     const jParts     = (partsByJob[key] ?? []).filter(p => p.included)
     const partsRev   = jParts.reduce((s, p) => s + customerUnitPrice(p) * p.qty, 0)
     const laborTotal = laborHrs * laborRate
     const subtotal   = partsRev + laborTotal
-    return { j, key, desc, laborHrs, jParts, partsRev, laborTotal, subtotal }
+    return { j, key, desc, laborHrs, estimate, jParts, partsRev, laborTotal, subtotal }
   })
 
   // The shop's settings, the same answer the New Quote form reads (lib/document-defaults).
@@ -1587,7 +1674,7 @@ export function QuoteTab({
   // same way under the same settings, so what is stored is what is on screen. This used
   // to total parts + labor + tax here, with none of the extras, and the route stored it.
   const qwJobs: QwJob[] = jobBreakdowns.map(b => ({
-    subtype: b.desc, labor_hours: b.laborHrs, labor_estimate: b.j.labor_estimate ?? null,
+    subtype: b.desc, labor_hours: b.laborHrs, labor_estimate: b.estimate,
     parts: b.jParts.map(p => ({ name: p.name, qty: p.qty, unit_cost: partCostOf(p), unit_price: customerUnitPrice(p) })),
   }))
   const qwExtraLabor = extraLaborLines
@@ -1595,7 +1682,8 @@ export function QuoteTab({
     .map(l => ({ description: l.description.trim() || 'Additional labor', hours: l.hours }))
   const { money: docMoney } = quickwrenchMoney({
     jobs: qwJobs, extraLabor: qwExtraLabor, laborRate, markupPct, taxPct,
-    taxSettings: defaultsLoaded ? docDefaults.taxSettings : null,
+    // The exemption applied per bucket to the settings it is priced under (lib/tax-exemption).
+    taxSettings: defaultsLoaded ? exemptSettings(docDefaults.taxSettings, exemption, null, docDefaults.taxSettings) : null,
     defaults: docDefaults, travelHours, mileageMiles, serviceCallFee: callFee ?? 0,
   })
 
@@ -1611,7 +1699,7 @@ export function QuoteTab({
 
   const quoteHash = [laborRate, markupPct, taxPct, travelHours, mileageMiles, callFee ?? 0,
     JSON.stringify(laborHourOverrides), JSON.stringify(laborDescOverrides),
-    JSON.stringify(extraLaborLines), JSON.stringify(partCosts), JSON.stringify(partPriceOverrides),
+    JSON.stringify(extraLaborLines), JSON.stringify(partCosts), JSON.stringify(partPriceOverrides), JSON.stringify(exemption),
     ...selectedJobs.map(j => {
       const key = jobKey(j)
       return (partsByJob[key] ?? []).filter(p => p.included)
@@ -1625,6 +1713,7 @@ export function QuoteTab({
     if (sendSms && !customerPhone) { setError('Enter customer phone to send SMS.'); return }
     // Priced under the shop's settings; saving before they land would price without them.
     if (!defaultsLoaded) { setError('Your shop settings are still loading. Try again in a moment.'); return }
+    if (exemptionDraftError(exDraft)) { setError(exemptionDraftError(exDraft)); return }
     setError(null)
     if (sendSms) { setSendingSms(true) } else { setSaving(true) }
 
@@ -1634,7 +1723,7 @@ export function QuoteTab({
         category:    b.j.category,
         subtype:     b.desc,          // tech-edited description
         labor_hours: b.laborHrs,      // tech-edited hours
-        labor_estimate: b.j.labor_estimate ?? null,   // the AI range they started from, if any
+        labor_estimate: b.estimate,   // the AI range they started from, if any
         labor_rate:  laborRate,
         parts:       b.jParts.map(p => ({
           name:       p.name,
@@ -1669,6 +1758,8 @@ export function QuoteTab({
           labor_rate:     laborRate,
           markup_percent: markupPct,
           tax_percent:    taxPct,
+          // Only when exempt: the route prices and stores it (migration 198).
+          ...(exemption ? { tax_exemption: exemption } : {}),
           travel_hours:   travelHours,
           mileage_miles:  mileageMiles,
           service_call_fee: callFee ?? 0,
@@ -1767,6 +1858,12 @@ export function QuoteTab({
                 <span className="absolute right-3 top-1/2 -translate-y-1/2 text-white/40 text-sm">%</span>
               </div>
             </div>
+          </div>
+
+          {/* Starts from the customer's exemption in Intel Hub ("From the customer");
+              a change here is this quote only. */}
+          <div className="pt-2">
+            <TaxExemptionField value={exDraft} onChange={setExDraft} disabled={saving || sendingSms} testId="qw-tax-exemption" />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
@@ -1872,9 +1969,10 @@ export function QuoteTab({
                       <span className="text-white/30 text-xs">h × {fmt(laborRate)}/hr</span>
                       {/* An AI range: say where the number came from. ESTIMATED until the tech's
                           own figure replaces it on the closed work order (lib/labor-estimate). */}
-                      {b.j.labor_estimate && (
+                      {b.estimate && (
                         <span data-testid="qw-labor-estimate" className="text-amber-300/80 text-[10px] uppercase tracking-wide">
-                          {estimateLabel(b.j.labor_estimate)}
+                          {estimateLabel(b.estimate)}
+                          {Math.abs(b.laborHrs - b.estimate.suggested) > 0.001 && ` - AI suggested ${b.estimate.suggested}h, yours bills`}
                         </span>
                       )}
                     </div>
@@ -2082,6 +2180,8 @@ interface LoadedQuoteDefaults {
   taxPct:       number
   customerName: string
   customerPhone: string
+  /** The quote's own recorded exemption (198): it wins over the customer's current one. */
+  exemption:    TaxExemption | null
 }
 
 export default function QuickWrenchClient({
@@ -2190,7 +2290,8 @@ export default function QuickWrenchClient({
             const matchedCat = JOB_CATEGORIES.find(c => c.id === entry.category)
             const sj: SelectedJob = {
               category:      entry.category,
-              categoryLabel: matchedCat?.label ?? entry.category,
+              categoryLabel: matchedCat?.label ?? (entry.category === TYPED_JOB.id ? TYPED_JOB.label : entry.category),
+              ...(entry.category === TYPED_JOB.id ? { typed: true } : {}),
               name:          entry.subtype,
               hours:         entry.labor_hours ?? 1,
               // A reopened quote keeps the ESTIMATED mark its hours were saved with.
@@ -2229,6 +2330,7 @@ export default function QuickWrenchClient({
             taxPct:        q.tax_percent          ?? 0,
             customerName:  q.customer ? `${q.customer.first_name} ${q.customer.last_name}`.trim() : '',
             customerPhone: q.customer?.phone ?? '',
+            exemption:     parseExemption(q.tax_exemption),
           })
           setTechGuides({})
           setGuidesError(null)
@@ -2309,6 +2411,7 @@ export default function QuickWrenchClient({
           taxPct:        q.tax_percent          ?? 0,
           customerName:  q.customer ? `${q.customer.first_name} ${q.customer.last_name}`.trim() : '',
           customerPhone: q.customer?.phone ?? '',
+          exemption:     parseExemption(q.tax_exemption),
         })
         setTechGuides({})
         setGuidesError(null)
@@ -2615,6 +2718,7 @@ export default function QuickWrenchClient({
             initialMarkupPct={quoteDefaults?.markupPct ?? defaultMarkupPct}
             initialTaxPct={quoteDefaults?.taxPct ?? defaultTaxPct}
             customerId={customer?.id ?? null}
+            initialExemption={quoteDefaults ? quoteDefaults.exemption : undefined}
             initialCustomerName={customer.name || quoteDefaults?.customerName}
             initialCustomerPhone={customer.phone || quoteDefaults?.customerPhone}
           />
