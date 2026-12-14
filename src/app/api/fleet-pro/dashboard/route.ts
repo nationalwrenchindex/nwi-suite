@@ -187,6 +187,7 @@ export async function GET() {
     svc.from('hd_work_orders')
       .select('unit_id, completed_at, created_at')
       .eq('fleet_account_id', fleetId)
+      .neq('status', 'draft') // a draft work order is the shop's unfinished entry, never the fleet's
       .in('unit_id', ids)
       .order('id', { ascending: true })
       .range(from, to))

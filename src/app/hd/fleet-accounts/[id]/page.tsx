@@ -142,6 +142,7 @@ export default async function FleetAccountDetailPage({
       .select('id, work_order_number, service_type, status, total_amount, created_at, completed_at')
       .eq('fleet_account_id', id)
       .eq('user_id', user.id)
+      .neq('status', 'draft')
       .order('created_at', { ascending: false })
       .limit(50),
     fetchAllRows<{ status: string | null; total_amount: number | string | null }>((from, to) =>
@@ -150,6 +151,7 @@ export default async function FleetAccountDetailPage({
         .select('id, status, total_amount')
         .eq('fleet_account_id', id)
         .eq('user_id', user.id)
+        .neq('status', 'draft')
         .order('id')
         .range(from, to)),
   ])

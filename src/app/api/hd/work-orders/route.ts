@@ -9,6 +9,7 @@ import { isMissingServiceCallColumn, withoutServiceCall } from '@/lib/hd/hd-extr
 import { WORK_ORDER_LIST_SELECT, WORK_ORDER_PAGE_SIZE } from './list'
 import { linkDocumentFleetAndUnit, type DocumentLinkInput } from '@/lib/hd/document-links'
 import { exemptionForCreate } from '@/lib/hd/document-exemption'
+import { DRAFT_STATUS } from '@/lib/hd/work-order-draft'
 
 export const dynamic = 'force-dynamic'
 
@@ -33,6 +34,8 @@ export async function GET(req: NextRequest) {
       .from('hd_work_orders')
       .select(WORK_ORDER_LIST_SELECT)
       .eq('user_id', user.id)
+      // Drafts are listed in their own group (lib/hd/work-order-draft), never here.
+      .neq('status', DRAFT_STATUS)
       // created_at alone is not unique, and offset paging over a non-deterministic
       // order drops and repeats rows between pages. id breaks every tie.
       .order('created_at', { ascending: false })
@@ -41,7 +44,8 @@ export async function GET(req: NextRequest) {
     supabase
       .from('hd_work_orders')
       .select('id', { count: 'exact', head: true })
-      .eq('user_id', user.id),
+      .eq('user_id', user.id)
+      .neq('status', DRAFT_STATUS),
   ])
 
   if (error) {
@@ -66,6 +70,17 @@ export async function POST(req: NextRequest) {
   try { body = await req.json() } catch { return NextResponse.json({ error: 'Invalid body' }, { status: 400 }) }
 
   const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null)
+
+  // A DRAFT MOVING FORWARD (lib/hd/work-order-draft). The same row as any new work order
+  // is built below from the form's body, then written OVER the draft with its number -
+  // so a saved draft is exactly what a straight save would have made. Only a row that is
+  // still a draft of this shop's can be moved forward.
+  const draftId = str(body.draft_id)
+  if (draftId) {
+    const { data: draft } = await supabase.from('hd_work_orders').select('id')
+      .eq('id', draftId).eq('user_id', user.id).eq('status', DRAFT_STATUS).maybeSingle()
+    if (!draft) return NextResponse.json({ error: 'That draft is no longer a draft (it was saved or discarded).', reason: 'not_draft' }, { status: 409 })
+  }
 
   const scheduledDate = str(body.scheduled_date)
   if (!scheduledDate) return NextResponse.json({ error: 'scheduled_date required' }, { status: 400 })
@@ -166,7 +181,10 @@ export async function POST(req: NextRequest) {
     // The linked unit's number, make, model and serial, recorded on the work order
     // where the form sent none - frozen there, never read live off the unit later.
     Object.assign(row, unitIdentityFill(row, linkedUnit))
-    const insert = (r: Record<string, unknown>) => supabase.from('hd_work_orders').insert(r).select('id, work_order_number, scheduled_at').single()
+    const insert = (r: Record<string, unknown>) => draftId
+      ? supabase.from('hd_work_orders').update(r).eq('id', draftId).eq('user_id', user.id).eq('status', DRAFT_STATUS)
+          .select('id, work_order_number, scheduled_at').single()
+      : supabase.from('hd_work_orders').insert(r).select('id, work_order_number, scheduled_at').single()
     let first = row
     let res = await insert(first)
     // A reading column the database lacks: a reading that was sent is refused, never

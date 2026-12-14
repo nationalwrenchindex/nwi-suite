@@ -269,6 +269,7 @@ async function loadDowntime(
         svc.from('hd_work_orders')
           .select('id, unit_id, status, service_type, created_at, completed_at')
           .eq('fleet_account_id', fleetId)
+          .neq('status', 'draft') // drafts are not visits
           .in('unit_id', ids)
           .gte('created_at', startIso)
           .order('id', { ascending: true })

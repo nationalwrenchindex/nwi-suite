@@ -220,6 +220,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       svc.from('hd_work_orders')
         .select('id, work_order_number, service_type, status, total_amount, tech_name, labor_hours, completed_at, created_at')
         .eq('unit_id', unitId).eq('fleet_account_id', fleetId)
+        .neq('status', 'draft') // drafts are the shop's unfinished entries
         .order('created_at', { ascending: false }).order('id', { ascending: true })
         .range(from, to),
     ).then(data => ({ data })),

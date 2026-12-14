@@ -53,6 +53,7 @@ export async function GET() {
       .select('id, work_order_number, customer_name, unit_manufacturer, unit_model, status, created_at')
       .eq('user_id', user.id)
       .not('status', 'in', CLOSED_WORK_ORDER_STATUSES)
+      .neq('status', 'draft') // a draft has no number to save a result against yet
       .order('created_at', { ascending: false })
       .limit(PICKER_LIMIT),
   ])

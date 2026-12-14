@@ -43,7 +43,7 @@ export async function loadRollupInput(
     // All work orders too: possession spans can open before the range starts.
     fetchAllRows<WorkOrderRow>((from, to) => supabase
       .from('hd_work_orders').select(WO_COLS)
-      .eq('user_id', userId).order('id').range(from, to)),
+      .eq('user_id', userId).neq('status', 'draft').order('id').range(from, to)),
   ])
 
   // Line items only for the work orders that can be jobs on their own: closed, with a

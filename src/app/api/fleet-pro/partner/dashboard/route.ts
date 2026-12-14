@@ -220,6 +220,7 @@ export async function GET() {
     svc.from('hd_work_orders')
       .select('fleet_account_id, unit_id, work_order_number, service_type, status, total_amount, completed_at, created_at')
       .in('fleet_account_id', ids)
+      .neq('status', 'draft') // drafts are the shop's unfinished entries
       .order('created_at', { ascending: false })
       .order('id', { ascending: true })
       .range(from, to))

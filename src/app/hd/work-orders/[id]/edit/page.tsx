@@ -27,6 +27,8 @@ export default async function EditWorkOrderPage({ params }: { params: Promise<{ 
     .single()
 
   if (!wo) notFound()
+  // A draft is edited in the New Work Order form (lib/hd/work-order-draft).
+  if ((wo as { status?: unknown }).status === 'draft') redirect(`/hd/work-orders?draft=${id}`)
 
   return <EditWorkOrderForm workOrder={wo as Record<string, unknown>} />
 }
