@@ -24,6 +24,8 @@
 import fs from 'fs'
 import { LEGAL_VERSION } from '../src/lib/legal'
 import { invoiceBodyFromQuote } from '../src/lib/hd/quote-to-invoice'
+import { visibleDrafts } from '../src/lib/hd/work-order-draft'
+import { parsePaste } from '../src/lib/hd/paste-import'
 import { billedHoursFromLibrary, billedHighFromLibrary, cardBilledPrefill } from '../src/lib/hd/labor-library'
 import { formatUnitHours } from '../src/lib/hd/unit-hours'
 import { customerHandoff, EMPTY_QW_CUSTOMER } from '../src/lib/hd/qw-handoff'
@@ -7128,9 +7130,244 @@ async function main(): Promise<void> {
     await flowDocNumbers()
     await flowUnitLinkReason()
     await flowImportPreflight()
+    await flowPc()
   } finally {
     await cleanup()
   }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// FLOW Pc - Brief F Phase C: procedures, draft work orders, customer opens, paste import
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// C1 PROCEDURES (197). A line comment and a write-up typed on a SMOKE quote are stored,
+//    carried onto the invoice, and NEVER reach the customer while the invoice's "print
+//    procedures" toggle is off: the pay page's raw HTML (its serialized props included)
+//    and the PDF must not contain either marker. Toggled on through the route the shop's
+//    checkbox calls, both appear. The customer's quote never carries them. A work order's
+//    line comment and job write-up save and reach its convert payload.
+// C2 DRAFTS. A draft saves with a customer and no number, is not in the work order list,
+//    shows in the DRAFTS group, reopens with what was typed, and becomes a numbered work
+//    order - the SAME row - when saved for real. A saved one can no longer be edited or
+//    discarded as a draft.
+// C3 OPENS (199). The customer pages count an open only from the browser beacon; the
+//    server render alone counts nothing. Count goes up per open, the first-open time is
+//    kept, and the shop view says so.
+// C4 PASTE. Customers and units pasted, reviewed by the same parser, saved; a second
+//    paste of the same rows saves nothing and says why.
+// Every row it makes carries SMOKE and is deleted in cleanup().
+async function flowPc(): Promise<void> {
+  const F = 'Pc phase C'
+  const stamp = Date.now().toString(36)
+  const LINE_MARK = `SMOKEPROCLINE${stamp}`, WP_MARK = `SMOKEPROCWP${stamp}`
+  const tok = () => Array.from({ length: 64 }, () => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join('')
+  const patch = (table: string, id: string, body: Record<string, unknown>) =>
+    fetch(`${SUPA}/rest/v1/${table}?id=eq.${id}`, { method: 'PATCH', headers: SVC_H, body: JSON.stringify(body) })
+  const raw = async (path: string, auth: boolean) => {
+    const res = await fetch(`${BASE}${path}`, { headers: auth ? { cookie } : {}, redirect: 'follow' })
+    return { ok: res.ok, status: res.status, html: res.ok ? await res.text() : '' }
+  }
+
+  // ── C1: quote -> invoice, the toggle ──
+  const ownerProfile = (await rest<Record<string, unknown>>(`profiles?id=eq.${OWNER}&select=*`))[0] ?? {}
+  const { body: qb } = hwQuoteBody(ownerProfile, `${MARK} Pc procedures`)
+  for (const k of ['unit_manufacturer', 'unit_model', 'unit_serial', 'unit_number', 'truck_make', 'truck_model', 'truck_year', 'vin', 'unit_hours', 'vehicle_odometer']) delete qb[k]
+  qb.line_items = (qb.line_items as Array<Record<string, unknown>>).map(l => ({ ...l, detail: `${LINE_MARK} torque in sequence` }))
+  qb.work_performed = `${WP_MARK} replaced and tested`
+  const madeQ = await api('POST', '/api/hd/quotes', qb)
+  await adoptSmokeCustomer(madeQ.json.customer_id)
+  const qId = String((madeQ.json.quote as Record<string, unknown> | undefined)?.id ?? '')
+  if (qId) created.hdQuotes.add(qId)
+  const q = qId ? (await rest<Record<string, unknown>>(`hd_quotes?id=eq.${qId}&select=*`))[0] : undefined
+  const qLines = (Array.isArray(q?.line_items) ? q!.line_items : []) as Array<Record<string, unknown>>
+  if (record(F, 'C1 a quote saves each line comment and the write-up', madeQ.status === 201 && qLines.length > 0 &&
+    qLines.every(l => String(l.detail ?? '').includes(LINE_MARK)) && String(q?.work_performed ?? '').includes(WP_MARK),
+    `-> ${madeQ.status} ${String(madeQ.json.error ?? '')}; ${qLines.filter(l => l.detail).length}/${qLines.length} lines with a comment, write-up ${q?.work_performed ? 'stored' : 'missing'}`)) {
+    const qTok = tok()
+    await patch('hd_quotes', qId, { public_token: qTok, status: 'sent' })
+    const shopQ = await page(`/hd/quotes/${qId}`)
+    record(F, 'C1 the shop quote shows its procedures (shop only)', !!shopQ && shopQ.html.includes('data-testid="hd-quote-procedures"') && shopQ.html.includes(WP_MARK),
+      shopQ ? 'not rendered' : 'did not load')
+    const custQ = await raw(`/hd/quote/${qTok}`, false)
+    record(F, 'C1 the customer quote carries neither marker anywhere in its HTML', custQ.ok && !custQ.html.includes(LINE_MARK) && !custQ.html.includes(WP_MARK),
+      custQ.ok ? `line ${custQ.html.includes(LINE_MARK)}, write-up ${custQ.html.includes(WP_MARK)}` : `-> ${custQ.status}`)
+
+    // C3 on the same quote: the render counted nothing; the beacon counts.
+    const afterRender = (await rest(`hd_quotes?id=eq.${qId}&select=customer_view_count,customer_viewed_at`))[0] ?? {}
+    record(F, 'C3 loading the customer quote server-side counts no open', !Number(afterRender.customer_view_count) && !afterRender.customer_viewed_at,
+      `count ${afterRender.customer_view_count}, first ${afterRender.customer_viewed_at ?? 'null'}`)
+    const b1 = await fetch(`${BASE}/api/hd/quotes/public/${qTok}/view`, { method: 'POST' })
+    const v1 = (await rest(`hd_quotes?id=eq.${qId}&select=customer_view_count,customer_viewed_at`))[0] ?? {}
+    await sleep(1100)
+    const b2 = await fetch(`${BASE}/api/hd/quotes/public/${qTok}/view`, { method: 'POST' })
+    const v2 = (await rest(`hd_quotes?id=eq.${qId}&select=customer_view_count,customer_viewed_at`))[0] ?? {}
+    record(F, 'C3 each beacon counts one open and the FIRST open time is kept', b1.ok && b2.ok && Number(v1.customer_view_count) === 1 &&
+      Number(v2.customer_view_count) === 2 && !!v1.customer_viewed_at && v2.customer_viewed_at === v1.customer_viewed_at,
+      `-> ${b1.status}/${b2.status}; count ${v1.customer_view_count} then ${v2.customer_view_count}; first ${v1.customer_viewed_at} then ${v2.customer_viewed_at}`)
+    const bad = await fetch(`${BASE}/api/hd/quotes/public/${'0'.repeat(64)}/view`, { method: 'POST' })
+    const badJ = await bad.json().catch(() => ({})) as Record<string, unknown>
+    record(F, 'C3 a token that matches nothing counts nothing', bad.ok && badJ.ok === false, `-> ${bad.status} ${JSON.stringify(badJ)}`)
+    const shopQ2 = await page(`/hd/quotes/${qId}`)
+    const viewedQ = visibleText(shopQ2?.html.match(/data-testid="hd-quote-viewed"[^>]*>[^<]*</)?.[0] ?? '')
+    record(F, 'C3 the shop quote says "Opened by the customer 2 times"', viewedQ.includes('Opened by the customer 2 times'), viewedQ || 'no hd-quote-viewed line')
+
+    // The invoice, through the product's own body.
+    const madeI = await api('POST', '/api/hd/invoices', invoiceBodyFromQuote(q!))
+    await adoptSmokeCustomer(madeI.json.customer_id)
+    const iId = String((madeI.json.invoice as Record<string, unknown> | undefined)?.id ?? '')
+    if (iId) created.hdInvoices.add(iId)
+    const inv = iId ? (await rest<Record<string, unknown>>(`hd_invoices?id=eq.${iId}&select=*`))[0] : undefined
+    const iLines = (Array.isArray(inv?.line_items) ? inv!.line_items : []) as Array<Record<string, unknown>>
+    if (record(F, 'C1 the invoice carries the comments and the write-up, print_procedures OFF', (madeI.status === 201 || madeI.status === 200) &&
+      iLines.some(l => String(l.detail ?? '').includes(LINE_MARK)) && JSON.stringify(inv?.job_work_performed ?? null).includes(WP_MARK) && inv?.print_procedures === false,
+      `-> ${madeI.status} ${String(madeI.json.error ?? '')}; print_procedures ${inv?.print_procedures}`)) {
+      const iTok = tok()
+      await patch('hd_invoices', iId, { public_token: iTok })
+      const check = async (want: boolean) => {
+        for (const [name, path, auth] of [['pay page', `/hd/invoices/pay/${iTok}`, false], ['PDF', `/api/hd/invoices/${iId}/pdf`, true]] as const) {
+          const r = await raw(path, auth)
+          const has = { line: r.html.includes(LINE_MARK), wp: r.html.includes(WP_MARK) }
+          record(F, want ? `C1 toggle ON: the ${name} prints both` : `C1 toggle OFF: neither marker is anywhere in the ${name} (payload included)`,
+            r.ok && (want ? has.line && has.wp : !has.line && !has.wp), r.ok ? `line ${has.line}, write-up ${has.wp}` : `-> ${r.status}`)
+        }
+      }
+      await check(false)
+      const shopI = await page(`/hd/invoices/${iId}`)
+      record(F, 'C1 the shop invoice renders the print-procedures toggle', !!shopI && shopI.html.includes('data-testid="print-procedures-toggle"'), shopI ? 'not rendered' : 'did not load')
+      const on = await api('PUT', `/api/hd/invoices/${iId}`, { print_procedures: true })
+      const stored = (await rest(`hd_invoices?id=eq.${iId}&select=print_procedures,total`))[0] ?? {}
+      if (record(F, 'C1 the toggle saves and the total does not move', on.status === 200 && stored.print_procedures === true && usd(stored.total) === usd(inv!.total),
+        `-> ${on.status} ${String(on.json.error ?? '')}; ${stored.print_procedures}, total ${usd(inv!.total)} -> ${usd(stored.total)}`)) await check(true)
+    }
+  }
+
+  // ── C1: the work order's comment and job write-up reach its convert payload ──
+  const wc = await api('POST', '/api/hd/work-orders', { scheduled_date: new Date().toISOString().slice(0, 10), customer_name: `${MARK} Pc work order` })
+  const woId = String((wc.json.work_order as Record<string, unknown> | undefined)?.id ?? '')
+  if (woId) created.hdWorkOrders.add(woId)
+  if (record(F, 'C1 an HD work order is created', wc.status === 201 && !!woId, `-> ${wc.status} ${String(wc.json.error ?? '')}`)) {
+    const rate = hdLaborRateFrom(ownerProfile) ?? 0
+    const put = await api('PUT', `/api/hd/work-orders/${woId}/line-items`, {
+      jobs: [{ job_number: 1, description: `${MARK} Pc job`, work_performed: `${WP_MARK} wo` }],
+      line_items: [{ type: 'labor', description: `${MARK} Pc labor`, quantity: 1, unit_price: rate, job_number: 1, detail: `${LINE_MARK} wo` }],
+    })
+    const back = await api('GET', `/api/hd/work-orders/${woId}/line-items`)
+    const bl = (Array.isArray(back.json.line_items) ? back.json.line_items : []) as Array<Record<string, unknown>>
+    record(F, 'C1 the work order line comment and job write-up save', put.status === 200 && back.json.has_197 === true &&
+      bl.some(l => String(l.detail ?? '').includes(LINE_MARK)) && JSON.stringify(back.json.jobs ?? []).includes(WP_MARK),
+      `-> ${put.status} ${String(put.json.error ?? '')}; has_197 ${back.json.has_197}`)
+    const built = await api('GET', `/api/hd/work-orders/${woId}/convert`)
+    const payload = JSON.stringify(built.json.invoice_payload ?? {})
+    record(F, 'C1 and both reach the invoice it would convert to', built.status === 200 && payload.includes(`${LINE_MARK} wo`) && payload.includes(`${WP_MARK} wo`),
+      `-> ${built.status} ${String(built.json.error ?? '')}`)
+  }
+
+  // ── C2: drafts ──
+  const DRAFT_TEXT = `${MARK} Pc draft ${stamp}`
+  const d1 = await api('POST', '/api/hd/work-orders/drafts', { customer_name: `${MARK} Pc draft`, job_description: DRAFT_TEXT })
+  const dId = String((d1.json.draft as Record<string, unknown> | undefined)?.id ?? '')
+  if (dId) created.hdWorkOrders.add(dId)
+  const d1Row = dId ? (await rest(`hd_work_orders?id=eq.${dId}&select=status,work_order_number`))[0] ?? {} : {}
+  const noName = await api('POST', '/api/hd/work-orders/drafts', { job_description: 'no customer' })
+  record(F, 'C2 no customer, no draft', noName.status === 400, `-> ${noName.status}`)
+  if (record(F, 'C2 a draft saves with a customer: status draft, NO number', d1.status === 201 && d1Row.status === 'draft' && d1Row.work_order_number == null,
+    `-> ${d1.status} ${String(d1.json.error ?? '')}; ${d1Row.status}, number ${d1Row.work_order_number ?? 'null'}`)) {
+    const EDITED = `${DRAFT_TEXT} edited`
+    const up = await api('PUT', `/api/hd/work-orders/drafts/${dId}`, { customer_name: `${MARK} Pc draft`, job_description: EDITED })
+    record(F, 'C2 the draft autosave (PUT) stores the change', up.status === 200 &&
+      (await rest(`hd_work_orders?id=eq.${dId}&select=service_requests`))[0]?.service_requests === EDITED, `-> ${up.status}`)
+    const list = await api('GET', '/api/hd/work-orders?limit=200')
+    const listed = (Array.isArray(list.json.work_orders) ? list.json.work_orders : []) as Array<{ id: string }>
+    record(F, 'C2 the draft is NOT in the work order list', list.status === 200 && !listed.some(w => w.id === dId), `-> ${list.status}`)
+    const lp = await page('/hd/work-orders')
+    record(F, 'C2 the work orders page shows it in DRAFTS, with no number', !!lp && lp.html.includes('data-testid="hd-wo-drafts"') && lp.html.includes(`?draft=${dId}`),
+      lp ? 'no draft row for it' : 'did not load')
+    const rp = await page(`/hd/work-orders?draft=${dId}`)
+    record(F, 'C2 reopening the draft restores what was typed', !!rp && rp.html.includes(EDITED) && rp.html.includes('data-testid="hd-wo-draft-badge"'),
+      rp ? `text ${rp.html.includes(EDITED)}, badge ${rp.html.includes('data-testid="hd-wo-draft-badge"')}` : 'did not load')
+    const dp = await raw(`/hd/work-orders/${dId}`, true)
+    record(F, 'C2 the numbered detail page sends a draft back to its form', dp.ok && dp.html.includes(EDITED), `-> ${dp.status}`)
+    const saved = await api('POST', '/api/hd/work-orders', {
+      draft_id: dId, customer_name: `${MARK} Pc draft`, job_description: EDITED, scheduled_date: new Date().toISOString().slice(0, 10),
+    })
+    const sw = saved.json.work_order as Record<string, unknown> | undefined
+    const sRow = (await rest(`hd_work_orders?id=eq.${dId}&select=status,work_order_number`))[0] ?? {}
+    if (sw?.id && sw.id !== dId) created.hdWorkOrders.add(String(sw.id))
+    record(F, 'C2 saving the draft numbers the SAME row and it leaves draft', saved.status === 201 && sw?.id === dId && sRow.status !== 'draft' && !!sRow.work_order_number,
+      `-> ${saved.status} ${String(saved.json.error ?? '')}; id ${sw?.id === dId ? 'same' : 'DIFFERENT'}, ${sRow.status} ${sRow.work_order_number ?? 'no number'}`)
+    const again = await api('PUT', `/api/hd/work-orders/drafts/${dId}`, { customer_name: 'x' })
+    const gone = await api('DELETE', `/api/hd/work-orders/drafts/${dId}`)
+    const still = await rest(`hd_work_orders?id=eq.${dId}&select=id`)
+    record(F, 'C2 a saved work order is no longer editable or discardable as a draft', again.status === 409 && gone.status !== 200 && still.length === 1,
+      `PUT -> ${again.status}, DELETE -> ${gone.status}, row ${still.length ? 'kept' : 'DELETED'}`)
+  }
+  const d2 = await api('POST', '/api/hd/work-orders/drafts', { customer_name: `${MARK} Pc discard` })
+  const d2Id = String((d2.json.draft as Record<string, unknown> | undefined)?.id ?? '')
+  if (d2Id) created.hdWorkOrders.add(d2Id)
+  const disc = d2Id ? await api('DELETE', `/api/hd/work-orders/drafts/${d2Id}`) : { status: 0, json: {} }
+  record(F, 'C2 Discard removes a draft', disc.status === 200 && (await rest(`hd_work_orders?id=eq.${d2Id}&select=id`)).length === 0, `-> ${d2.status}/${disc.status}`)
+  const now = Date.now(), old = new Date(now - 15 * 864e5).toISOString(), fresh = new Date(now - 864e5).toISOString()
+  const shown = visibleDrafts([
+    { id: 'empty-old', created_at: old }, { id: 'empty-fresh', created_at: fresh },
+    { id: 'typed-old', created_at: old, service_requests: 'reefer not cooling' },
+  ], now).map(r => r.id)
+  record(F, 'C2 clutter rule: an EMPTY draft older than 14 days is hidden; typed or recent ones show',
+    JSON.stringify(shown) === JSON.stringify(['empty-fresh', 'typed-old']), JSON.stringify(shown))
+
+  // ── C3: the LD work order ──
+  const lw = await api('POST', '/api/work-orders', { job_description: `${MARK} Pc opens`, pricing_mode: 'single' })
+  const lwId = (lw.json.work_order as { id?: string } | undefined)?.id
+  if (lwId) created.workOrders.add(lwId)
+  if (record(F, 'C3 an LD work order is created', lw.status === 201 && !!lwId, `-> ${lw.status} ${JSON.stringify(lw.json).slice(0, 100)}`)) {
+    const wTok = `zzpc${crypto.randomUUID().replace(/-/g, '')}`
+    await patch('work_orders', lwId!, { public_token: wTok })
+    const rendered = await raw(`/work-order/${wTok}`, false)
+    await fetch(`${BASE}/api/work-orders/public/${wTok}`)
+    const r0 = (await rest(`work_orders?id=eq.${lwId}&select=customer_view_count,customer_viewed_at`))[0] ?? {}
+    record(F, 'C3 the LD customer page and its GET count nothing on their own', rendered.ok && !Number(r0.customer_view_count) && !r0.customer_viewed_at,
+      `page -> ${rendered.status}; count ${r0.customer_view_count}, first ${r0.customer_viewed_at ?? 'null'}`)
+    record(F, 'C3 the LD customer page carries the beacon', rendered.html.includes(`/api/work-orders/public/${wTok}/view`), 'beacon url not in the page')
+    const b = await fetch(`${BASE}/api/work-orders/public/${wTok}/view`, { method: 'POST' })
+    const r1 = (await rest(`work_orders?id=eq.${lwId}&select=customer_view_count,customer_viewed_at`))[0] ?? {}
+    record(F, 'C3 the LD beacon counts the open and stamps the first', b.ok && Number(r1.customer_view_count) === 1 && !!r1.customer_viewed_at,
+      `-> ${b.status}; count ${r1.customer_view_count}`)
+    const sp = await page(`/work-orders/${lwId}`)
+    const line = visibleText(sp?.html.match(/data-testid="wo-viewed"[^>]*>[^<]*</)?.[0] ?? '')
+    record(F, 'C3 the shop work order says "Opened by the customer 1 time"', line.includes('Opened by the customer 1 time'), line || (sp ? 'no wo-viewed line' : 'did not load'))
+  }
+
+  // ── C4: paste ──
+  const custPaste = `Customer\tContact\tPhone\tEmail\n${MARK} Pc Paste Freight ${stamp}\tDana\t555-0100\tdispatch@example.com\n${MARK} Pc Paste Haul ${stamp}\t\t\tnot-an-email\n\tNo name\t\t`
+  const parsedC = parsePaste(custPaste, 'customers')
+  record(F, 'C4 the review: heading row found, 1 ready, 2 refused with reasons',
+    parsedC.headerFound && parsedC.rows.length === 3 && parsedC.rows[0].problems.length === 0 &&
+    parsedC.rows[1].problems.includes('email is not an email address') && parsedC.rows[2].problems.includes('no customer name'),
+    JSON.stringify(parsedC.rows.map(r => r.problems)))
+  const pc1 = await api('POST', '/api/hd/import/paste', { kind: 'customers', text: custPaste })
+  const pcRows = await rest(`hd_fleet_accounts?user_id=eq.${OWNER}&fleet_name=like.*Pc%20Paste*${stamp}&select=fleet_name,contact_phone,contact_email`)
+  record(F, 'C4 customers save: only the ready row, with its contact details', pc1.status === 200 && Number(pc1.json.imported) === 1 &&
+    pcRows.length === 1 && pcRows[0].contact_email === 'dispatch@example.com' && pcRows[0].contact_phone === '555-0100',
+    `-> ${pc1.status} ${String(pc1.json.error ?? '')}; imported ${pc1.json.imported}, stored ${pcRows.length}`)
+  const pc2 = await api('POST', '/api/hd/import/paste', { kind: 'customers', text: custPaste })
+  record(F, 'C4 the same paste again saves nothing and says the customer is on file', pc2.status === 409 &&
+    JSON.stringify(pc2.json.skipped ?? []).includes('already a customer'), `-> ${pc2.status} ${String(pc2.json.error ?? '')}`)
+  const unitPaste = `ZZPC1${stamp}\tThermo King\tS-600\t2019\tZZSERIALPC1${stamp}\t12,345\t${MARK} Pc Paste Freight ${stamp}\nZZPC2${stamp}\tCarrier\tX4 7500\t19\t\t\t${MARK} Pc Paste Freight ${stamp}`
+  const parsedU = parsePaste(unitPaste, 'units')
+  record(F, 'C4 units with no heading row use the stated order; a 2-digit year is refused',
+    !parsedU.headerFound && parsedU.rows[0].values.serial_number === `ZZSERIALPC1${stamp}` && parsedU.rows[1].problems.includes('year is not a 4-digit year'),
+    JSON.stringify(parsedU.rows.map(r => r.problems)))
+  const pu = await api('POST', '/api/hd/import/paste', { kind: 'units', text: unitPaste })
+  const pUnits = await rest<Record<string, unknown>>(`hd_units?user_id=eq.${OWNER}&serial_number=eq.ZZSERIALPC1${stamp}&select=id,unit_number,total_hours,fleet_account_id`)
+  for (const u of pUnits) created.fleetUnits.add(String(u.id))
+  record(F, 'C4 units save through the CSV importer: hours read, linked to the pasted customer', pu.status === 200 && Number(pu.json.imported) === 1 &&
+    pUnits.length === 1 && Number(pUnits[0].total_hours) === 12345 && !!pUnits[0].fleet_account_id,
+    `-> ${pu.status} ${String(pu.json.error ?? '')}; ${pUnits.length} stored, hours ${pUnits[0]?.total_hours}`)
+  const pu2 = await api('POST', '/api/hd/import/paste', { kind: 'units', text: unitPaste })
+  record(F, 'C4 the same units again: nothing saved, "already on file"', pu2.status === 409 && JSON.stringify(pu2.json.skipped ?? []).includes('already on file'),
+    `-> ${pu2.status} ${String(pu2.json.error ?? '')}`)
+  const ip = await page('/hd/import/paste')
+  record(F, 'C4 the paste screen renders: Customers, Units, the box and Review', !!ip && ['paste-kind-customers', 'paste-kind-units', 'paste-text', 'paste-review'].every(t => ip.html.includes(`data-testid="${t}"`)),
+    ip ? 'a control is missing' : 'did not load')
 }
 
 function table(): void {
