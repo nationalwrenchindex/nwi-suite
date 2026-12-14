@@ -9,6 +9,7 @@ import {
 } from '@/lib/billable-extras'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
+import VinDecodeField from '@/components/shared/VinDecodeField'
 import { computeDueDate, termsDisplay } from '@/lib/hd/payment-terms'
 import { useTaxSettings } from '@/lib/use-tax-settings'
 import { useHdFeeSettings, shopHdLaborRate } from '@/lib/hd/use-fee-settings'
@@ -720,7 +721,12 @@ export default function NewInvoicePage() {
             <Field label="Truck Make"><input style={inp} value={form.truck_make} onChange={e => setField('truck_make', e.target.value)} placeholder="e.g. Freightliner" /></Field>
             <Field label="Truck Model"><input style={inp} value={form.truck_model} onChange={e => setField('truck_model', e.target.value)} placeholder="e.g. Cascadia" /></Field>
             <Field label="Truck Year"><input style={inp} value={form.truck_year} onChange={e => setField('truck_year', e.target.value)} placeholder="e.g. 2020" /></Field>
-            <Field label="VIN"><input style={inp} value={form.vin} onChange={e => setField('vin', e.target.value)} placeholder="17-digit VIN" /></Field>
+            {/* The truck's (chassis) VIN - a reefer has none. Decode fills the truck fields. */}
+            <Field label="VIN">
+              <VinDecodeField value={form.vin} onChange={v => setField('vin', v)} testId="invoice-vin"
+                inputStyle={inp} buttonStyle={{ background: ORANGE, color: '#fff', borderRadius: 8, padding: '0 14px', fontSize: 13, fontWeight: 600 }}
+                onDecoded={d => { if (d.year) setField('truck_year', d.year); if (d.make) setField('truck_make', d.make); if (d.model) setField('truck_model', d.model) }} />
+            </Field>
             <Field label="Odometer (miles)"><input style={inp} value={form.vehicle_odometer} onChange={e => setField('vehicle_odometer', e.target.value)} placeholder="Truck / trailer miles (optional)" inputMode="numeric" /></Field>
           </div>
         </div>

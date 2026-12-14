@@ -11,6 +11,7 @@ import {
   toDateStr,
   todayStr,
 } from '@/lib/scheduler'
+import BookingToDocument from './BookingToDocument'
 
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const MAX_DOTS   = 3
@@ -37,9 +38,13 @@ function StatusBadge({ status }: { status: Job['status'] }) {
 function JobCard({
   job,
   onStatusChange,
+  businessType,
+  workOrdersEnabled,
 }: {
   job: Job
   onStatusChange: (id: string, status: Job['status']) => void
+  businessType?: string
+  workOrdersEnabled?: boolean
 }) {
   const transitions = STATUS_TRANSITIONS[job.status] ?? []
 
@@ -96,13 +101,15 @@ function JobCard({
           ))}
         </div>
       )}
+
+      <BookingToDocument job={job} businessType={businessType} workOrdersEnabled={workOrdersEnabled} />
     </div>
   )
 }
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
-export default function CalendarTab({ onBookJob }: { onBookJob: () => void }) {
+export default function CalendarTab({ onBookJob, businessType, workOrdersEnabled = false }: { onBookJob: () => void; businessType?: string; workOrdersEnabled?: boolean }) {
   // All date-dependent state starts as safe no-date placeholders.
   // The mount effect sets real values client-side, preventing any
   // server/client hydration mismatch from timezone differences.
@@ -341,6 +348,8 @@ export default function CalendarTab({ onBookJob }: { onBookJob: () => void }) {
                   key={job.id}
                   job={job}
                   onStatusChange={handleStatusChange}
+                  businessType={businessType}
+                  workOrdersEnabled={workOrdersEnabled}
                 />
               ))}
             </div>

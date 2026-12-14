@@ -168,6 +168,8 @@ export default function NewQuoteForm({
           // up from it. Sending them as well would be three keys the route ignores.
           customer_id: customerId,
           vehicle_id:  vehicleId,
+          // The appointment it was opened from (quotes.job_id), so the quote traces back.
+          ...(seed.jobId ? { job_id: seed.jobId } : {}),
           notes:       notes.trim() || null,
           // Every money column from lib/document-money: lines stored post-markup in
           // the order arranged, labour hours summed off the labour lines, the extras

@@ -4,6 +4,7 @@ import { dispatchNotification, notifyMechanic } from '@/lib/notifications'
 import { firstRefusedService, publicBookingServices } from '@/lib/booking-services'
 import { INSPECTION_POINTS, getMappedService } from '@/lib/mpi-catalog'
 import { sendSmsResult } from '@/lib/twilio'
+import { findCustomerMatch, pickVehicleMatch, type VehicleCandidate } from '@/lib/customer-match'
 
 type RouteContext = { params: Promise<{ slug: string }> }
 
@@ -327,49 +328,27 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   }
 
   // ── Find or create customer ──
+  // lib/customer-match: same phone (formatting ignored) with the same surname, or
+  // phone + email, or email + surname. A shared phone under another surname, or a name
+  // alone, is a new customer. The old ILIKE '%digits%' could not see a phone stored
+  // with punctuation, and a returning customer became a duplicate.
   const rawPhone = customer.phone ? String(customer.phone).trim() : ''
-  const digits   = rawPhone.replace(/\D/g, '')
+  const email    = customer.email ? String(customer.email).trim() : ''
   let customerId: string
-
-  if (digits.length >= 10) {
-    // Try to match an existing customer by phone
-    const { data: existingCustomers } = await supabase
-      .from('customers')
-      .select('id')
-      .eq('user_id', techId)
-      .ilike('phone', `%${digits.slice(-10)}%`)
-      .limit(1)
-
-    if (existingCustomers && existingCustomers.length > 0) {
-      customerId = existingCustomers[0].id as string
-    } else {
-      const { data: newCustomer, error: custErr } = await supabase
-        .from('customers')
-        .insert({
-          user_id:    techId,
-          first_name: String(customer.first_name),
-          last_name:  String(customer.last_name),
-          phone:      rawPhone,
-          email:      customer.email ? String(customer.email) : null,
-        })
-        .select('id')
-        .single()
-      if (custErr || !newCustomer) {
-        console.error('[POST /api/book] customer insert error:', custErr)
-        return NextResponse.json({ error: 'Failed to create customer record' }, { status: 500 })
-      }
-      customerId = newCustomer.id as string
-    }
+  const match = await findCustomerMatch(supabase, techId, {
+    phone: rawPhone, lastName: String(customer.last_name), email,
+  })
+  if (match) {
+    customerId = match.id
   } else {
-    // No phone provided — create customer without one
     const { data: newCustomer, error: custErr } = await supabase
       .from('customers')
       .insert({
         user_id:    techId,
         first_name: String(customer.first_name),
         last_name:  String(customer.last_name),
-        phone:      null,
-        email:      customer.email ? String(customer.email) : null,
+        phone:      rawPhone || null,
+        email:      email || null,
       })
       .select('id')
       .single()
@@ -380,20 +359,27 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     customerId = newCustomer.id as string
   }
 
-  // ── Create vehicle (if provided) ──
+  // ── Vehicle (if provided): the customer's own car again, never a second copy ──
   let vehicleId: string | null = null
   if (vehicle?.make && vehicle?.model) {
-    const { data: newVehicle } = await supabase
-      .from('vehicles')
-      .insert({
-        customer_id: customerId,
-        year:        vehicle.year  ? Number(vehicle.year)  : null,
-        make:        String(vehicle.make),
-        model:       String(vehicle.model),
-      })
-      .select('id')
-      .single()
-    vehicleId = newVehicle?.id ?? null
+    const want = {
+      year:  vehicle.year ? Number(vehicle.year) : null,
+      make:  String(vehicle.make),
+      model: String(vehicle.model),
+    }
+    if (match) {
+      const { data: theirs } = await supabase
+        .from('vehicles').select('id, year, make, model, created_at').eq('customer_id', customerId).limit(100)
+      vehicleId = pickVehicleMatch((theirs ?? []) as VehicleCandidate[], want)
+    }
+    if (!vehicleId) {
+      const { data: newVehicle } = await supabase
+        .from('vehicles')
+        .insert({ customer_id: customerId, ...want })
+        .select('id')
+        .single()
+      vehicleId = newVehicle?.id ?? null
+    }
   }
 
   const wantsInspection =

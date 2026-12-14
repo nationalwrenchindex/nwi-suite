@@ -35,7 +35,10 @@ export default async function SchedulerPage() {
             Manage your jobs, calendar, and customer notifications.
           </p>
         </div>
-        <SchedulerClient businessType={(profile as Record<string, unknown>).business_type as string | undefined} />
+        <SchedulerClient
+          businessType={(profile as Record<string, unknown>).business_type as string | undefined}
+          workOrdersEnabled={profile.work_orders_enabled === true}
+        />
       </main>
     </div>
   )

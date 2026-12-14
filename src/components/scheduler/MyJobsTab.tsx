@@ -1,5 +1,7 @@
 'use client'
 
+import BookingToDocument from './BookingToDocument'
+
 import { useState, useEffect, useCallback, useRef } from 'react'
 import type { Job, JobStatus, Inspection } from '@/types/jobs'
 import { STATUS_CONFIG, STATUS_TRANSITIONS, formatTime, formatDateShort } from '@/lib/scheduler'
@@ -74,6 +76,7 @@ const QUICK_RANGES: { label: string; from: () => string; to: () => string }[] = 
 function JobCard({
   job,
   businessType,
+  workOrdersEnabled = false,
   onStatusChange,
   onCancel,
   onOpenInspection,
@@ -82,6 +85,7 @@ function JobCard({
 }: {
   job: Job
   businessType?: string
+  workOrdersEnabled?: boolean
   onStatusChange:   (id: string, status: JobStatus) => Promise<void>
   onCancel:         (id: string) => Promise<void>
   onOpenInspection: (jobId: string, customerName: string) => void
@@ -380,6 +384,11 @@ function JobCard({
         </div>
       )}
 
+      {/* Start a document from this appointment - on the card, not behind its expand. */}
+      <div className="px-4 pb-3">
+        <BookingToDocument job={job} businessType={businessType} workOrdersEnabled={workOrdersEnabled} />
+      </div>
+
       {/* Labor efficiency card — shown on completed jobs with tracking data */}
       {job.status === 'completed' && job.actual_labor_minutes != null && (
         <div className="mx-4 mb-4 rounded-xl border border-dark-border bg-dark-lighter p-4">
@@ -589,11 +598,13 @@ function JobCard({
 export default function MyJobsTab({
   onBookJob,
   businessType,
+  workOrdersEnabled = false,
   lunchActive  = false,
   lunchVersion = 0,
 }: {
   onBookJob:     () => void
   businessType?: string
+  workOrdersEnabled?: boolean
   lunchActive?:  boolean
   lunchVersion?: number
 }) {
@@ -869,6 +880,7 @@ export default function MyJobsTab({
               key={job.id}
               job={job}
               businessType={businessType}
+              workOrdersEnabled={workOrdersEnabled}
               onStatusChange={handleStatusChange}
               onCancel={handleCancel}
               onOpenInspection={handleOpenInspection}

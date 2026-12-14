@@ -11,6 +11,7 @@
 // "2020 N/A trailer" to get past the form.
 
 import { useEffect, useState } from 'react'
+import VinDecodeField from '@/components/shared/VinDecodeField'
 
 export interface CustomerLite {
   id:         string
@@ -66,8 +67,33 @@ export default function CustomerUnitPicker({
   const [notice, setNotice] = useState<string | null>(null)
 
   const [creatingVehicle, setCreatingVehicle] = useState(false)
-  const [newVeh, setNewVeh] = useState({ unit_number: '', year: '', make: '', model: '', vin: '' })
+  const [newVeh, setNewVeh] = useState({ unit_number: '', year: '', make: '', model: '', vin: '', engine: '' })
   const [savingVeh, setSavingVeh] = useState(false)
+
+  // The document's VIN box (as HD has it on the form itself). It shows the picked
+  // vehicle's VIN; a decode either finds that VIN among the customer's vehicles and
+  // picks it, or opens the new-vehicle fields filled from the decode - all editable.
+  const [vinBox, setVinBox] = useState('')
+  useEffect(() => {
+    const v = vehicles.find(x => x.id === vehicleId)
+    if (v?.vin) setVinBox(v.vin.toUpperCase())
+  }, [vehicleId, vehicles])
+
+  function vinDecoded(d: { vin: string; year: string; make: string; model: string; engine: string | null }) {
+    const vin = (d.vin || vinBox).trim().toUpperCase()
+    const onFile = vehicles.find(v => (v.vin ?? '').trim().toUpperCase() === vin)
+    if (onFile) {
+      setCreatingVehicle(false)
+      onVehicleChange(onFile.id)
+      onUnitLabelChange('')
+      setNotice(`That VIN is already on file for this customer - ${vehicleLabel(onFile)} picked.`)
+      return
+    }
+    setNotice(null)
+    setCreatingVehicle(true)
+    setNewVeh(v => ({ ...v, vin,
+      year: d.year || v.year, make: d.make || v.make, model: d.model || v.model, engine: d.engine ?? v.engine }))
+  }
 
   // Free text vs a real vehicles row. Seeded from whichever the record already has
   // so reopening a work order lands on the mode it was saved in.
@@ -90,6 +116,22 @@ export default function CustomerUnitPicker({
     }, 250)
     return () => { cancelled = true; clearTimeout(t) }
   }, [search])
+
+  // A customer handed in (an existing document, or one opened from a booking) who is
+  // not among the 25 listed would sit selected but invisible. Fetched by id once.
+  useEffect(() => {
+    if (!customerId || loading || customers.some(c => c.id === customerId)) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const res = await fetch(`/api/customers/${customerId}`)
+        const d   = await res.json()
+        const c   = d.customer as CustomerLite | undefined
+        if (!cancelled && res.ok && c?.id) setCustomers(prev => prev.some(x => x.id === c.id) ? prev : [c, ...prev])
+      } catch { /* the id is still sent; only the name is not shown */ }
+    })()
+    return () => { cancelled = true }
+  }, [customerId, customers, loading])
 
   useEffect(() => {
     if (!customerId) { setVehicles([]); return }
@@ -150,6 +192,7 @@ export default function CustomerUnitPicker({
           make:  newVeh.make.trim(),
           model: newVeh.model.trim(),
           vin:   newVeh.vin.trim() || null,
+          engine: newVeh.engine.trim() || null,
         }),
       })
       const d = await res.json()
@@ -159,7 +202,8 @@ export default function CustomerUnitPicker({
       onVehicleChange(v.id)
       onUnitLabelChange('')
       setCreatingVehicle(false)
-      setNewVeh({ unit_number: '', year: '', make: '', model: '', vin: '' })
+      setNewVeh({ unit_number: '', year: '', make: '', model: '', vin: '', engine: '' })
+      if (v.vin) setVinBox(v.vin.toUpperCase())
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Could not add vehicle')
     }
@@ -303,10 +347,17 @@ export default function CustomerUnitPicker({
               Free text. Use this for anything without a year, make and model.
             </p>
           </>
-        ) : !customerId ? (
-          <p className="text-white/25 text-sm px-1">Pick a customer to see their vehicles.</p>
         ) : (
           <>
+            {/* VIN + Decode on the document itself, not only inside "+ Add vehicle".
+                Nothing is looked up while typing. */}
+            <VinDecodeField value={vinBox} onChange={setVinBox} disabled={disabled}
+              inputClassName="nwi-input text-sm" testId="doc-vin" okColor="#4ADE80" errColor="#FBBF24"
+              buttonClassName="px-3 bg-orange hover:bg-orange-hover text-white text-xs font-semibold rounded-lg"
+              onDecoded={vinDecoded} />
+            {!customerId ? (
+              <p className="text-white/25 text-sm px-1">Pick a customer to see their vehicles - a decoded VIN is saved to the customer you pick.</p>
+            ) : (
             <select
               className="nwi-input"
               value={vehicleId ?? ''}
@@ -318,6 +369,7 @@ export default function CustomerUnitPicker({
                 <option key={v.id} value={v.id}>{vehicleLabel(v)}{v.vin ? ` · ${v.vin}` : ''}</option>
               ))}
             </select>
+            )}
 
             {creatingVehicle ? (
               <div className="rounded-xl border border-white/10 p-3 space-y-2 bg-white/5">
@@ -327,6 +379,11 @@ export default function CustomerUnitPicker({
                 <input className="nwi-input text-sm" placeholder="Unit # (optional) — e.g. 1R"
                   value={newVeh.unit_number}
                   onChange={e => setNewVeh(v => ({ ...v, unit_number: e.target.value }))} />
+                {/* VIN first: Decode fills year / make / model / engine below, all
+                    still editable. Nothing is looked up while typing. */}
+                <input className="nwi-input text-sm font-mono uppercase" placeholder="VIN (optional) - or decode it above"
+                  value={newVeh.vin} maxLength={17} data-testid="vehicle-vin-input"
+                  onChange={e => setNewVeh(v => ({ ...v, vin: e.target.value.toUpperCase() }))} />
                 <div className="grid grid-cols-3 gap-2">
                   <input className="nwi-input text-sm" placeholder="Year" inputMode="numeric"
                     value={newVeh.year}
@@ -338,11 +395,11 @@ export default function CustomerUnitPicker({
                     value={newVeh.model}
                     onChange={e => setNewVeh(v => ({ ...v, model: e.target.value }))} />
                 </div>
-                <input className="nwi-input text-sm" placeholder="VIN (optional)"
-                  value={newVeh.vin}
-                  onChange={e => setNewVeh(v => ({ ...v, vin: e.target.value }))} />
+                <input className="nwi-input text-sm" placeholder="Engine (optional)"
+                  value={newVeh.engine}
+                  onChange={e => setNewVeh(v => ({ ...v, engine: e.target.value }))} />
                 <div className="flex gap-2">
-                  <button type="button" onClick={createVehicle} disabled={savingVeh}
+                  <button type="button" onClick={createVehicle} disabled={savingVeh || !customerId}
                     className="px-3 py-1.5 bg-orange hover:bg-orange-hover text-white text-xs font-semibold rounded-lg transition-colors disabled:opacity-50">
                     {savingVeh ? 'Saving…' : 'Add Vehicle'}
                   </button>
@@ -352,12 +409,12 @@ export default function CustomerUnitPicker({
                   </button>
                 </div>
               </div>
-            ) : (
-              <button type="button" onClick={() => setCreatingVehicle(true)} disabled={disabled}
+            ) : customerId ? (
+              <button type="button" onClick={() => { setNewVeh(v => ({ ...v, vin: vinBox })); setCreatingVehicle(true) }} disabled={disabled}
                 className="text-xs text-white/40 hover:text-orange transition-colors">
                 + Add vehicle
               </button>
-            )}
+            ) : null}
           </>
         )}
       </div>
