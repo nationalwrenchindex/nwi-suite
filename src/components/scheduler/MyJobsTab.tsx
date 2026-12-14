@@ -1,5 +1,7 @@
 'use client'
 
+import BookingToDocument from './BookingToDocument'
+
 import { useState, useEffect, useCallback, useRef } from 'react'
 import type { Job, JobStatus, Inspection } from '@/types/jobs'
 import { STATUS_CONFIG, STATUS_TRANSITIONS, formatTime, formatDateShort } from '@/lib/scheduler'
@@ -382,6 +384,11 @@ function JobCard({
         </div>
       )}
 
+      {/* Start a document from this appointment - on the card, not behind its expand. */}
+      <div className="px-4 pb-3">
+        <BookingToDocument job={job} businessType={businessType} workOrdersEnabled={workOrdersEnabled} />
+      </div>
+
       {/* Labor efficiency card — shown on completed jobs with tracking data */}
       {job.status === 'completed' && job.actual_labor_minutes != null && (
         <div className="mx-4 mb-4 rounded-xl border border-dark-border bg-dark-lighter p-4">
@@ -499,32 +506,6 @@ function JobCard({
               >
                 Cancel Job
               </button>
-            </div>
-          )}
-
-          {/* Start a document from this appointment (lib/booking-carry): the form opens
-              with the customer, their contact details, the vehicle, the service and the
-              customer's own description - nothing typed again. Detailers' quotes keep
-              the server-priced Generate Quote above, which prices from their catalog. */}
-          {job.customer_id && job.status !== 'cancelled' && (
-            <div className="flex flex-wrap items-center gap-2 border-t border-dark-border pt-3" data-testid="booking-to-document">
-              <span className="text-white/40 text-xs">Start from this appointment:</span>
-              {businessType !== 'detailer' && (
-                <a href={`/financials?tab=quotes&fromJob=${job.id}`} data-testid="booking-to-quote"
-                  className="text-xs rounded-lg px-3 py-1.5 font-medium border border-orange/40 text-orange bg-orange/10 hover:bg-orange/20">
-                  Quote
-                </a>
-              )}
-              {workOrdersEnabled && (
-                <a href={`/work-orders/new?fromJob=${job.id}`} data-testid="booking-to-work-order"
-                  className="text-xs rounded-lg px-3 py-1.5 font-medium border border-orange/40 text-orange bg-orange/10 hover:bg-orange/20">
-                  Work order
-                </a>
-              )}
-              <a href={`/financials?tab=invoices&fromJob=${job.id}`} data-testid="booking-to-invoice"
-                className="text-xs rounded-lg px-3 py-1.5 font-medium border border-orange/40 text-orange bg-orange/10 hover:bg-orange/20">
-                Invoice
-              </a>
             </div>
           )}
 

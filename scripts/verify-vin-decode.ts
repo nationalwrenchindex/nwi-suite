@@ -88,6 +88,16 @@ const VIN17 = /^[A-HJ-NPR-Z0-9]{17}$/
     record('the HD work order edit form renders the VIN box with a Decode button',
       html.includes('data-testid="wo-vin-input"') && html.includes('data-testid="wo-vin-button"'), r.ok ? '' : `-> ${r.status}`)
   }
+  // LD: the VIN box is on the document form itself (CustomerUnitPicker's Unit block),
+  // not only inside "+ Add vehicle". The new work order page renders it on the server;
+  // the quote and invoice forms open on a click and are asserted in a real browser by
+  // verify-booking-carry (opened from an appointment).
+  {
+    const r = await get('/work-orders/new')
+    const html = r.ok ? await r.text() : ''
+    record('the LD new work order form renders the VIN box with a Decode button on the form itself',
+      html.includes('data-testid="doc-vin-input"') && html.includes('data-testid="doc-vin-button"'), r.ok ? '' : `-> ${r.status}`)
+  }
   finish()
 })().catch(e => { record('the check ran to the end', false, e instanceof Error ? e.message : String(e)); finish() })
 

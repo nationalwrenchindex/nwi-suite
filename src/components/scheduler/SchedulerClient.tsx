@@ -129,7 +129,7 @@ export default function SchedulerClient({ businessType, workOrdersEnabled = fals
       </div>
 
       {/* ── Tab content ── */}
-      {activeTab === 'calendar'      && <CalendarTab onBookJob={goToBook} />}
+      {activeTab === 'calendar'      && <CalendarTab onBookJob={goToBook} businessType={businessType} workOrdersEnabled={workOrdersEnabled} />}
       {activeTab === 'jobs'          && (
         <MyJobsTab
           onBookJob={goToBook}
