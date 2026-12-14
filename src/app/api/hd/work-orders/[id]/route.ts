@@ -30,6 +30,9 @@ import { checkHDAccess, reeferStandaloneCan } from '@/lib/hd-access'
 import { isMissingMigration159Column, withoutMigration159Columns } from '@/lib/hd/migration-159'
 import { isMissingReadingColumn, readingsFromBody, unitIdentityFill } from '@/lib/hd/unit-hours'
 import { linkDocumentFleetAndUnit, type DocumentLinkInput } from '@/lib/hd/document-links'
+import { rebaseForExemption } from '@/lib/hd/document-exemption'
+import { loadHdShopExtras } from '@/lib/hd/hd-extras-load'
+import { exemptionForWrite, type TaxExemption } from '@/lib/tax-exemption'
 
 export const dynamic = 'force-dynamic'
 
@@ -114,7 +117,18 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if ('error' in readings) return NextResponse.json({ error: readings.error }, { status: 400 })
   Object.assign(update, readings.update)
 
-  if (Object.keys(update).length === 0) {
+  // THE ONE TAX TERM HERE: the work order's tax exemption (migration 198). Checked
+  // (buckets plus a certificate), and when it changes the carried tax is re-based on its
+  // stored split - an exempted bucket's tax comes off exactly, a lifted one is taxed
+  // again at the shop's terms, nothing else moves (lib/hd/document-exemption).
+  let exemptionIn: TaxExemption | null | undefined = undefined
+  if ('tax_exemption' in body) {
+    const ex = exemptionForWrite(body.tax_exemption)
+    if ('error' in ex) return NextResponse.json({ error: ex.error }, { status: 400 })
+    exemptionIn = ex.value
+  }
+
+  if (Object.keys(update).length === 0 && exemptionIn === undefined) {
     return NextResponse.json({ error: 'Nothing to update.' }, { status: 400 })
   }
 
@@ -158,6 +172,17 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!current.fleet_account_id && links.fleet_account_id) update.fleet_account_id = links.fleet_account_id
     if (!current.unit_id && links.unit_id && (!current.fleet_account_id || links.fleet_account_id === current.fleet_account_id)) update.unit_id = links.unit_id
     linkNotice = links.notices.join(' ') || null
+  }
+
+  if (exemptionIn !== undefined) {
+    const { data: full } = await supabase.from('hd_work_orders').select('*').eq('id', id).eq('user_id', user.id).maybeSingle()
+    if (!full) return NextResponse.json({ error: 'Work order not found.' }, { status: 404 })
+    if (!('tax_exemption' in full)) {
+      return NextResponse.json({ error: 'Tax exemption needs migration 198. Nothing was saved.' }, { status: 409 })
+    }
+    const { shop } = await loadHdShopExtras(supabase, user.id)
+    Object.assign(update, rebaseForExemption(full as Record<string, unknown>, exemptionIn, shop.taxSettings, 'total_amount').update)
+    if (Object.keys(update).length === 0) return NextResponse.json({ work_order: full, not_saved: [], unit_link_notice: null })
   }
 
   // '*' back, not a column list: the migration-159 columns may not exist yet.

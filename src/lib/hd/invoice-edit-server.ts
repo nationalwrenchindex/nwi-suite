@@ -29,6 +29,8 @@ import { round2, type ExtrasSettings } from '@/lib/billable-extras'
 import type { ServiceCallTax } from '@/lib/hd/hd-extras'
 import { isServiceCallTax } from '@/lib/hd/hd-extras'
 import { parseDiscount } from '@/lib/document-discount'
+import { exemptionForWrite } from '@/lib/tax-exemption'
+import type { TaxSettings } from '@/lib/tax'
 import { editableLines, type EditLine } from '@/lib/hd/invoice-edit-lines'
 import {
   openInvoiceEdit, invoiceSaveBody, invoiceDoesNotAddUp, correctionBody, doesNotAddUpMessage,
@@ -39,6 +41,8 @@ import {
 export const MONEY_INPUT_KEYS = [
   'line_items', 'labor_rate', 'diagnostic_fee', 'road_call_fee', 'service_call_fee', 'service_call_tax',
   'tax_rate', 'travel_hours', 'mileage_miles', 'discount',
+  // Migration 198: an exempt bucket is priced untaxed - an input to the tax.
+  'tax_exemption',
 ] as const
 
 /** Body keys that are OUTPUTS of the money. Never taken from a request. */
@@ -54,6 +58,8 @@ export interface ServerShop {
   laborRate: number | null
   extras: ExtrasSettings | null
   serviceCallTax?: ServiceCallTax
+  /** The shop's tax terms now: a bucket whose exemption is lifted is taxed at them. */
+  taxSettings?: TaxSettings | null
 }
 
 export type ServerPriced =
@@ -105,7 +111,7 @@ export function serverPricedUpdate(
   const broken = invoiceDoesNotAddUp(stored)
   if (broken) return { ok: false, status: 409, error: doesNotAddUpMessage(broken) }
 
-  const opened = openInvoiceEdit(stored, shop.laborRate, { extras: shop.extras, serviceCallTax: shop.serviceCallTax })
+  const opened = openInvoiceEdit(stored, shop.laborRate, { extras: shop.extras, serviceCallTax: shop.serviceCallTax, taxSettings: shop.taxSettings ?? null })
   const o = opened.state
   const s: InvoiceEditState = { ...o }
   if ('labor_rate' in rest) s.labor_rate = rest.labor_rate == null || rest.labor_rate === '' ? null : num(rest.labor_rate)
@@ -129,6 +135,11 @@ export function serverPricedUpdate(
     s.discount = d ? { type: d.type, value: d.value, scope: d.scope, reason: d.reason } : null
   }
   if ('line_items' in rest) s.lines = serverLines(rest.line_items, o.lines, s.labor_rate)
+  if ('tax_exemption' in rest) {
+    const ex = exemptionForWrite(rest.tax_exemption)
+    if ('error' in ex) return { ok: false, status: 400, error: ex.error }
+    s.tax_exemption = ex.value
+  }
 
   let full: Record<string, unknown>
   try {

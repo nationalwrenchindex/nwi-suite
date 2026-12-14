@@ -41,6 +41,8 @@ import { documentExtras } from '@/lib/document-money'
 import { computeTax, parseBreakdown, type TaxBreakdown, type TaxBucket, type TaxSettings } from '@/lib/tax'
 import { editableLines, type EditLine } from '@/lib/hd/invoice-edit-lines'
 import { parseDiscount, type DiscountInput, type DocumentDiscount } from '@/lib/document-discount'
+import { hdExemptSettings, sameExemption } from '@/lib/hd/document-exemption'
+import { parseExemption, type TaxExemption } from '@/lib/tax-exemption'
 import { hdApplyDiscount, recordedRate } from '@/lib/hd/hd-discount'
 
 const num = (v: unknown, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d }
@@ -79,6 +81,14 @@ export interface InvoiceEditState {
   lines: EditLine[]
   /** What the discount is (type, value, scope, reason). Its amounts are re-derived. */
   discount: DiscountInput | null
+  /** Migration 198: what the invoice is tax exempt on, with the certificate. */
+  tax_exemption: TaxExemption | null
+  /**
+   * The shop's tax terms NOW, for a bucket whose exemption is LIFTED on this edit - it
+   * is taxed again at the shop's terms. NULL = not known; a lifted bucket is then taxed
+   * at the invoice's own rate.
+   */
+  shop_tax: TaxSettings | null
 }
 
 export interface OpenedInvoice {
@@ -104,7 +114,7 @@ function discountInputOf(invoice: Record<string, unknown>): DiscountInput | null
 export function openInvoiceEdit(
   invoice: Record<string, unknown>,
   shopLaborRate: number | null,
-  shop: { extras?: ExtrasSettings | null; serviceCallTax?: ServiceCallTax } = {},
+  shop: { extras?: ExtrasSettings | null; serviceCallTax?: ServiceCallTax; taxSettings?: TaxSettings | null } = {},
 ): OpenedInvoice {
   const storedTax = parseBreakdown(invoice.tax_breakdown)
   const recordedRate = invoice.labor_rate == null || invoice.labor_rate === '' ? null : num(invoice.labor_rate, NaN)
@@ -138,19 +148,33 @@ export function openInvoiceEdit(
       mileageMiles:      num(invoice.mileage_miles),
       lines:             editableLines(invoice.line_items),
       discount:          discountInputOf(invoice),
+      tax_exemption:     parseExemption(invoice.tax_exemption),
+      shop_tax:          shop.taxSettings ?? null,
     },
   }
 }
 
-/** Whether parts and labor are taxed: the invoice's own record. Pre-140 taxed both. */
+/**
+ * Whether parts and labor are taxed: the invoice's own record (pre-140 taxed both), with
+ * the editor's tax exemption applied (migration 198). The recorded exemption is the
+ * baseline: an exempt bucket stays untaxed, a newly exempted one becomes untaxed, and a
+ * LIFTED one is taxed again at the shop's terms.
+ */
 function taxSettingsFor(invoice: Record<string, unknown>, s: InvoiceEditState): TaxSettings {
   const storedTax = parseBreakdown(invoice.tax_breakdown)
-  return {
+  const recorded: TaxSettings = {
     tax_parts:      storedTax?.parts ? storedTax.parts.taxed : true,
     tax_labor:      storedTax?.labor ? storedTax.labor.taxed : true,
     tax_rate_parts: s.tax_rate_parts,
     tax_rate_labor: s.tax_rate_labor,
   }
+  const was = parseExemption(invoice.tax_exemption)
+  if (!s.tax_exemption && !was) return recorded
+  const shop: TaxSettings = {
+    tax_parts: s.shop_tax?.tax_parts ?? true, tax_labor: s.shop_tax?.tax_labor ?? true,
+    tax_rate_parts: s.tax_rate_parts, tax_rate_labor: s.tax_rate_labor,
+  }
+  return hdExemptSettings(recorded, s.tax_exemption, was, shop)
 }
 
 function subtotals(s: InvoiceEditState) {
@@ -454,6 +478,8 @@ export function invoiceSaveBody(
   if (JSON.stringify(parseDiscount(price.discount)) !== JSON.stringify(parseDiscount(invoice.discount))) {
     full.discount = price.discount
   }
+  // Migration 198: the exemption, written only when it changed (its tax moved above).
+  if (!sameExemption(s.tax_exemption, parseExemption(invoice.tax_exemption))) full.tax_exemption = s.tax_exemption
   // A4: a rate taken from Settings is written with a note saying so.
   if (opened.laborRateAssumed && 'labor_rate' in full && s.labor_rate === opened.state.labor_rate) {
     full.internal_notes = appendNote(invoice.internal_notes,

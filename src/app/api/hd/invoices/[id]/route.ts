@@ -105,6 +105,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     laborRate: hdLaborRateFrom(rateProfile as Record<string, unknown> | null),
     extras: shop.extras,
     serviceCallTax: shop.serviceCall.tax,
+    taxSettings: shop.taxSettings,
   })
   if (!priced.ok) return NextResponse.json({ error: priced.error }, { status: priced.status })
   if (priced.ignoredTotals.length) {

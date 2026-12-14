@@ -6,6 +6,7 @@ import { mintQuoteToken } from '@/lib/hd/quote-approval'
 import { EDITABLE_QUOTE_STATUSES, isQuoteEditable, quoteEditUpdate, quoteLockReason } from '@/lib/hd/quote-edit'
 import { isMissingReadingColumn, readingsFromBody, withoutMissingReadings } from '@/lib/hd/unit-hours'
 import { checkDiscountWrite } from '@/lib/hd/hd-discount'
+import { exemptionForWrite } from '@/lib/tax-exemption'
 import { recordTermsSnapshot } from '@/lib/document-terms'
 import { linkDocumentFleetAndUnit, type DocumentLinkInput } from '@/lib/hd/document-links'
 
@@ -83,6 +84,13 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   // Migration 168: only a well-formed discount whose parts add up is written.
   const discountError = checkDiscountWrite(update)
   if (discountError) return NextResponse.json({ error: discountError }, { status: 400 })
+  // Migration 198: the quote's tax exemption, priced by the form (its tax figures arrive
+  // with it). Only a well-formed one is written: buckets plus a certificate number.
+  if ('tax_exemption' in body) {
+    const ex = exemptionForWrite(body.tax_exemption)
+    if ('error' in ex) return NextResponse.json({ error: ex.error }, { status: 400 })
+    update.tax_exemption = ex.value
+  }
   // The readings at this service (179 + 183), parsed; an unreadable one is refused.
   const readings = readingsFromBody(body)
   if ('error' in readings) return NextResponse.json({ error: readings.error }, { status: 400 })

@@ -61,6 +61,8 @@ import { computeExtras, EXTRAS_OFF } from '@/lib/billable-extras'
 import { hdFeesTotal, hdTaxableFees } from '@/lib/hd/hd-extras'
 import { recordedTaxSettings, shiftCarriedTax } from '@/lib/hd/carried-tax'
 import { hdTaxableBase } from '@/lib/hd/document-tax'
+import { hdExemptSettings } from '@/lib/hd/document-exemption'
+import { parseExemption } from '@/lib/tax-exemption'
 
 /** A row out of hd_work_order_line_items. */
 export interface WorkOrderLineRow {
@@ -322,6 +324,11 @@ export function invoiceTermsFromWorkOrder(wo: Record<string, unknown>): Record<s
     // invoice payload of every earlier work order is unchanged key for key.
     ...('service_call_fee' in wo ? { service_call_fee: wo.service_call_fee ?? null } : {}),
     ...('service_call_tax' in wo ? { service_call_tax: wo.service_call_tax ?? null } : {}),
+
+    // Migration 198: the work order's tax exemption and its certificate, carried onto
+    // the invoice - the reason a bucket is untaxed, printed for the customer. Absent on
+    // a row read before 198, and then absent here too.
+    ...('tax_exemption' in wo ? { tax_exemption: parseExemption(wo.tax_exemption) } : {}),
   }
 }
 
@@ -473,6 +480,13 @@ export function buildInvoicePayload(
   // real rate instead of at 0.
   const laborRate = num(wo.labor_rate) ?? fallback.laborRate
   const lines = invoiceLinesFromWorkOrder(lineRows, laborRate, jobs)
+
+  // TAX EXEMPTION (migration 198, lib/hd/document-exemption). An exempt bucket is
+  // priced untaxed: fresh tax from settings is computed under the exemption, and a
+  // carried tax moves from the terms it recorded to the exempt ones (below).
+  const exemption = parseExemption(wo.tax_exemption)
+  const shopTax = fallback.taxSettings
+  if (exemption) fallback = { ...fallback, taxSettings: hdExemptSettings(shopTax, exemption) }
   const totals = sumInvoiceLines(lines)
 
   // SHOP SUPPLIES, ON THE PARTS ACTUALLY BILLED. A work order that recorded a supplies
@@ -518,7 +532,11 @@ export function buildInvoicePayload(
   type Carried = { taxAmount: number; breakdown: ReturnType<typeof parseBreakdown> }
   let carriedShift: ((c: Carried) => Carried) | null = null
   if (source.taxFromDocument) {
-    const settings = recordedTaxSettings(wo.tax_breakdown, fallback.taxSettings)
+    // What the carried split was figured at, and what it is figured at now: the same,
+    // unless the work order is exempt on a bucket its split still taxes.
+    const settings = recordedTaxSettings(wo.tax_breakdown, shopTax)
+    const nowSettings = hdExemptSettings(settings, exemption, null, shopTax)
+    const termsMoved = settings.tax_parts !== nowSettings.tax_parts || settings.tax_labor !== nowSettings.tax_labor
     const current = hdTaxableBase({
       partsLines: totals.subtotal_parts,
       laborLines: totals.subtotal_labor,
@@ -530,7 +548,7 @@ export function buildInvoicePayload(
       // No stored split: no stored base to add onto. Shift what is known to have
       // changed - the supplies refigure - as before.
       if (!c.breakdown) {
-        return supplies === storedSupplies ? c : shiftCarriedTax(c, { parts: storedSupplies }, { parts: supplies }, settings)
+        return supplies === storedSupplies ? c : shiftCarriedTax(c, { parts: storedSupplies }, { parts: supplies }, settings, nowSettings)
       }
       const stored = {
         parts: c.breakdown.parts?.base ?? 0,
@@ -538,8 +556,8 @@ export function buildInvoicePayload(
         services: c.breakdown.services?.base ?? 0,
       }
       // Nothing moved: the carried figure exactly as recorded, split and all.
-      if (r2(current.parts - stored.parts) === 0 && r2(current.labor - stored.labor) === 0) return c
-      return shiftCarriedTax(c, stored, { ...current, services: stored.services }, settings)
+      if (!termsMoved && r2(current.parts - stored.parts) === 0 && r2(current.labor - stored.labor) === 0) return c
+      return shiftCarriedTax(c, stored, { ...current, services: stored.services }, settings, nowSettings)
     }
     const input: Carried = { taxAmount: num(terms.tax_amount) ?? 0, breakdown: parseBreakdown(terms.tax_breakdown) }
     const shifted = carriedShift(input)

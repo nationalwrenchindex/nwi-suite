@@ -165,7 +165,7 @@ export async function POST(request: NextRequest) {
 
     // only place the fees and the tax are decided for an inspection invoice.
 
-    const invoiceMoney = await inspectionInvoiceMoney(supabase, user.id, amount)
+    const invoiceMoney = await inspectionInvoiceMoney(supabase, user.id, amount, fleetAccountId)
 
 
     const laborLine = {

@@ -6,6 +6,7 @@ import { missingMigration142Column, withoutMigration142Columns } from '@/lib/mig
 import { isMissingTaxBreakdownColumn, withoutTaxBreakdown } from '@/lib/tax'
 import { isMissingReadingColumn, readingsFromBody, withoutMissingReadings } from '@/lib/hd/unit-hours'
 import { checkDiscountWrite } from '@/lib/hd/hd-discount'
+import { exemptionForCreate } from '@/lib/hd/document-exemption'
 import { recordTermsSnapshot } from '@/lib/document-terms'
 import { addressFrom } from '@/lib/address'
 
@@ -136,9 +137,17 @@ export async function POST(req: NextRequest) {
     ...(quoteBody as DocumentLinkInput), company_name: typeof company_name === 'string' ? company_name : null,
   })
 
+  // Migration 198: the exemption the form priced the quote under, checked (buckets
+  // plus a certificate number) - lib/hd/document-exemption.
+  const exemption = await exemptionForCreate(supabase, user.id, quoteBody,
+    { fleet_account_id: links.fleet_account_id, customer_id: linkedCustomerId })
+  if ('error' in exemption) return NextResponse.json({ error: exemption.error }, { status: 400 })
+  delete quoteBody.tax_exemption
+
   let quoteRow: Record<string, unknown> = {
     ...quoteBody, user_id: user.id, quote_number, customer_id: linkedCustomerId,
     fleet_account_id: links.fleet_account_id, unit_id: links.unit_id,
+    ...(exemption.value ? { tax_exemption: exemption.value } : {}),
   }
 
   let { data, error } = await supabase

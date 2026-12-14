@@ -18,6 +18,11 @@ import { doubleDiagnosticProblem, isDiagnosticChargeLine } from '@/lib/hd/diagno
 import { NO_HD_LABOR_RATE } from '@/lib/hd/labor-rate'
 import { taxDisplayRows, parseBreakdown } from '@/lib/tax'
 import { hdDocumentTax, hdTaxableBase, savedDocumentTax } from '@/lib/hd/document-tax'
+import { hdExemptSettings } from '@/lib/hd/document-exemption'
+import { parseExemption, type TaxExemption } from '@/lib/tax-exemption'
+import TaxExemptionField, {
+  draftFromExemption, exemptionDraftError, exemptionFromDraft, type ExemptionDraft,
+} from '@/components/shared/TaxExemptionField'
 import { parseAddress } from '@/lib/hd/address-parse'
 import { DEFAULT_HD_PARTS_MARKUP, sellPrice, lineAmount } from '@/lib/hd/parts-pricing'
 import AddressAutofill from '@/components/hd/AddressAutofill'
@@ -351,6 +356,26 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
   // on every job and should not re-tick it each time, while a shop that has said
   // nothing gets no charge it never agreed to. The road call fee does NOT auto-tick -
   // whether a job was a road call is a fact about that job, not a standing policy.
+  // ── Tax exemption (migration 198, lib/hd/document-exemption) ─────────────
+  // A saved quote opens with its own; a new one takes the linked fleet account's (else
+  // the customers row's) when the tech links one - by picking, by a QuickWrench
+  // hand-off, any way the link is set. Overridable here for this quote only.
+  const recordedExemption: TaxExemption | null = editing ? parseExemption(initial.tax_exemption) : null
+  const [exDraft, setExDraft] = useState<ExemptionDraft>(() => draftFromExemption(recordedExemption))
+  const exemptionKey = `${form.fleet_account_id}|${form.customer_id}`
+  const exemptionKeyRef = useRef(editing ? exemptionKey : '|')
+  useEffect(() => {
+    if (exemptionKeyRef.current === exemptionKey) return
+    exemptionKeyRef.current = exemptionKey
+    if (!form.fleet_account_id && !form.customer_id) return
+    let cancelled = false
+    const qs = new URLSearchParams({ fleet_account_id: form.fleet_account_id, customer_id: form.customer_id })
+    fetch(`/api/hd/account-exemption?${qs}`).then(r => r.ok ? r.json() : null).then(d => {
+      if (!cancelled && d) setExDraft(draftFromExemption(parseExemption(d.exemption)))
+    }).catch(() => { /* the tech can still set it here */ })
+    return () => { cancelled = true }
+  }, [exemptionKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const feeSettings = useHdFeeSettings()
   // True once a QuickWrench / guided hand-off said whether to charge the diagnostic fee.
   // Its answer stands: the Settings seed below never re-ticks a fee the hand-off left off.
@@ -918,15 +943,19 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
 
   // Whether parts and labor are taxed: the saved quote's own record when editing, the
   // shop's settings for a new one.
-  const taxedPartsFlag = storedTax?.parts ? storedTax.parts.taxed : (taxSettings?.tax_parts ?? true)
-  const taxedLaborFlag = storedTax?.labor ? storedTax.labor.taxed : (taxSettings?.tax_labor ?? true)
+  const recordedPartsFlag = storedTax?.parts ? storedTax.parts.taxed : (taxSettings?.tax_parts ?? true)
+  const recordedLaborFlag = storedTax?.labor ? storedTax.labor.taxed : (taxSettings?.tax_labor ?? true)
 
-  const quoteTaxSettings = {
-    tax_parts:      taxedPartsFlag,
-    tax_labor:      taxedLaborFlag,
-    tax_rate_parts: form.tax_rate,
-    tax_rate_labor: form.tax_rate_labor,
-  }
+  // The exemption applied bucket by bucket: an exempt bucket is untaxed; one whose
+  // exemption is lifted here goes back to the shop's setting at this quote's rate.
+  const exemption = exemptionFromDraft(exDraft)
+  const quoteTaxSettings = hdExemptSettings(
+    { tax_parts: recordedPartsFlag, tax_labor: recordedLaborFlag, tax_rate_parts: form.tax_rate, tax_rate_labor: form.tax_rate_labor },
+    exemption, recordedExemption,
+    { tax_parts: taxSettings?.tax_parts ?? true, tax_labor: taxSettings?.tax_labor ?? true, tax_rate_parts: form.tax_rate, tax_rate_labor: form.tax_rate_labor },
+  )
+  const taxedPartsFlag = quoteTaxSettings.tax_parts
+  const taxedLaborFlag = quoteTaxSettings.tax_labor
 
   // ── Billable extras ──────────────────────────────────────────────────────
   // Supplies is a percentage of the PARTS subtotal only - never labour, and never
@@ -1101,6 +1130,7 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
     // Refuse rather than bill a figure that does not add up. Loud on purpose.
     if (extrasMismatch) { setToast('Cannot save: ' + extrasMismatch); return }
     if (discountError) { setToast('Cannot save: ' + discountError); return }
+    if (exemptionDraftError(exDraft)) { setToast('Cannot save: ' + exemptionDraftError(exDraft)); return }
     // One diagnostic charge unless the tech ticked "Bill both" (lib/hd/diagnostic-charge).
     if (doubleDiagnostic) { setToast('Cannot save: ' + doubleDiagnostic); return }
 
@@ -1199,6 +1229,9 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
         total:             totalFinal,
         // NULL clears it. The route refuses a record whose parts do not add up.
         discount:          discountApplied,
+        // Migration 198. Always sent - null included - because the tax above was figured
+        // under it; the route never adds the account's default to a figured tax.
+        tax_exemption:     exemption,
         // Computed, stored with the rate in force so a reopen cannot re-price them.
         ...extrasColumns(extrasResult),
         notes:             form.notes || null,
@@ -1922,6 +1955,11 @@ export default function QuoteForm({ initial = null }: { initial?: Record<string,
                   </div>
                 </>
               )}
+              <div style={{ margin: '8px 0' }}>
+                <TaxExemptionField value={exDraft} onChange={setExDraft} disabled={saving} testId="hd-quote-tax-exemption"
+                  tone="hd" accountWord="fleet account"
+                  inputStyle={{ border: `1px solid ${BORDER}`, borderRadius: 6, padding: '6px 10px', fontSize: 13 }} />
+              </div>
               <div style={{ borderTop: `1px solid ${BORDER}`, marginTop: 4 }}>
                 {([
                   // With a discount, each bucket's tax AFTER it (extras included), so

@@ -11,6 +11,7 @@ import { feeRows } from '@/lib/invoice-document'
 import { extrasDisplayRows, extrasFromDocument } from '@/lib/billable-extras'
 import { parseBreakdown, taxDisplayRows } from '@/lib/tax'
 import { discountPrintLabel, parseDiscount } from '@/lib/document-discount'
+import { exemptionPrintLine, parseExemption } from '@/lib/tax-exemption'
 
 const ORANGE = '#FF6600'
 const BLUE   = '#2969B0'
@@ -221,6 +222,11 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
                 <span className="font-bold" style={{ color: '#1A1A1A' }}>TOTAL</span>
                 <span className="font-bold text-2xl" style={{ color: 'var(--paper-text)' }}>{fmt(q.total)}</span>
               </div>
+              {exemptionPrintLine(parseExemption((q as Record<string, unknown>).tax_exemption)) && (
+                <p className="text-xs mt-2" style={{ color: 'var(--paper-muted)' }} data-testid="tax-exemption-line">
+                  {exemptionPrintLine(parseExemption((q as Record<string, unknown>).tax_exemption))}
+                </p>
+              )}
             </div>
           </div>
 

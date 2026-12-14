@@ -9,6 +9,10 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import VinDecodeField from '@/components/shared/VinDecodeField'
+import { parseExemption } from '@/lib/tax-exemption'
+import TaxExemptionField, {
+  draftFromExemption, exemptionDraftError, exemptionFromDraft, type ExemptionDraft,
+} from '@/components/shared/TaxExemptionField'
 
 const HD_ORANGE = '#E85D24'
 
@@ -69,6 +73,12 @@ export default function EditWorkOrderForm({ workOrder: wo }: { workOrder: Record
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
 
+  // Migration 198: the work order's tax exemption - carried from its quote or its
+  // fleet account, overridable here. A change re-bases its carried tax on the server.
+  const has198 = 'tax_exemption' in wo
+  const opened198 = parseExemption(wo.tax_exemption)
+  const [exDraft, setExDraft] = useState<ExemptionDraft>(() => draftFromExemption(opened198))
+
   function setField(k: keyof typeof form, v: string) { setForm(f => ({ ...f, [k]: v })) }
 
   // Before migration 159 the row has no unit year / truck / VIN columns. A BLANK one is
@@ -86,6 +96,10 @@ export default function EditWorkOrderForm({ workOrder: wo }: { workOrder: Record
   }
 
   async function save() {
+    if (exemptionDraftError(exDraft)) { setMessage(exemptionDraftError(exDraft) ?? ''); return }
+    const ex = exemptionFromDraft(exDraft)
+    const exChanged = JSON.stringify(ex ? [ex.parts, ex.labor, ex.certificate] : null)
+      !== JSON.stringify(opened198 ? [opened198.parts, opened198.labor, opened198.certificate] : null)
     setSaving(true); setMessage('')
     try {
       const res = await fetch(`/api/hd/work-orders/${id}`, {
@@ -94,6 +108,7 @@ export default function EditWorkOrderForm({ workOrder: wo }: { workOrder: Record
         body: JSON.stringify({
           ...body159Aware(),
           scheduled_at: scheduled ? new Date(scheduled).toISOString() : null,
+          ...(has198 && exChanged ? { tax_exemption: ex } : {}),
         }),
       })
       const data = await res.json().catch(() => ({}))
@@ -184,6 +199,13 @@ export default function EditWorkOrderForm({ workOrder: wo }: { workOrder: Record
             {text('tech_name', 'Tech', 'Who is doing the work')}
           </div>
         </div>
+
+        {has198 && (
+          <div style={card}>
+            <TaxExemptionField value={exDraft} onChange={setExDraft} disabled={locked || saving} testId="hd-wo-tax-exemption"
+              tone="hd" accountWord="fleet account" inputStyle={inp} />
+          </div>
+        )}
 
         {message && <p className="text-sm mb-4" style={{ color: 'var(--hd-warn)' }}>{message}</p>}
 

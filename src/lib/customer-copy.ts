@@ -10,6 +10,8 @@
 //                                                       unit_cost_base is the cost
 // So the caller says which it has, and this strips accordingly.
 
+import { parseExemption } from '@/lib/tax-exemption'
+
 /** Keys that are cost or markup on every table that has them. */
 const ALWAYS_COST = ['unit_cost_base', 'markup_percent', 'cost', 'cost_each'] as const
 
@@ -64,6 +66,9 @@ export const HD_QUOTE_CUSTOMER_KEYS = [
   'tax_rate', 'tax_amount', 'tax_breakdown', 'total',
   'payment_terms', 'discount', 'terms_snapshot',
   'valid_until', 'approved_at', 'declined_at',
+  // Migration 198: the tax exemption and its certificate, printed under the total.
+  // Projected by customerHdQuote to the buckets and the certificate only.
+  'tax_exemption',
 ] as const
 
 function pick(row: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
@@ -82,7 +87,12 @@ export function customerHdQuoteLines(lines: unknown): Array<Record<string, unkno
 
 /** An HD quote row as the customer's approval page may hold it: allowlisted keys only. */
 export function customerHdQuote(row: Record<string, unknown>): Record<string, unknown> {
-  return { ...pick(row, HD_QUOTE_CUSTOMER_KEYS), line_items: customerHdQuoteLines(row.line_items) }
+  const out = { ...pick(row, HD_QUOTE_CUSTOMER_KEYS), line_items: customerHdQuoteLines(row.line_items) }
+  if ('tax_exemption' in out) {
+    const e = parseExemption(out.tax_exemption)
+    out.tax_exemption = e ? { parts: e.parts, labor: e.labor, certificate: e.certificate } : null
+  }
+  return out
 }
 
 /** The per-unit price a customer reads for a line: what they pay divided by how many. */

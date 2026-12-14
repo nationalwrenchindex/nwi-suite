@@ -39,6 +39,7 @@ import { isMissingServiceCallColumn, withoutServiceCall } from '@/lib/hd/hd-extr
 import { serviceLocationFromQuote, workOrderNotesFromQuote } from '@/lib/hd/document-carry'
 import { findUnitBySerialAndModel } from '@/lib/hd/unit-match-server'
 import { carrySnapshotsToWorkOrder } from '@/lib/hd/diagnostic-snapshots'
+import { parseExemption } from '@/lib/tax-exemption'
 
 /** 32 hex characters, the same shape LD's quote token uses. */
 export function generateQuoteToken(): string {
@@ -142,6 +143,8 @@ export const HD_QUOTE_PUBLIC_SELECT = [
   'customer_response_note', 'customer_po_number',
   // Migration 168: the discount and the recorded terms, both printed for the customer.
   'discount', 'terms_snapshot',
+  // Migration 198: the tax exemption and its certificate, printed for the customer.
+  'tax_exemption',
 ].join(', ')
 
 /**
@@ -196,6 +199,10 @@ export function termsFromQuote(q: Record<string, unknown>): Record<string, unkno
     // And the terms the quote recorded when it was sent, carried to the invoice.
     discount:                      q.discount ?? null,
     terms_snapshot:                q.terms_snapshot ?? null,
+
+    // Migration 198: the tax exemption the quote was priced under, certificate and all.
+    // The work order's carried tax already reflects it; this keeps the reason with it.
+    ...('tax_exemption' in q ? { tax_exemption: parseExemption(q.tax_exemption) } : {}),
   }
 }
 

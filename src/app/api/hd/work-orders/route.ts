@@ -8,6 +8,7 @@ import { isMissingReadingColumn, readingsFromBody, unitIdentityFill, withoutMiss
 import { isMissingServiceCallColumn, withoutServiceCall } from '@/lib/hd/hd-extras'
 import { WORK_ORDER_LIST_SELECT, WORK_ORDER_PAGE_SIZE } from './list'
 import { linkDocumentFleetAndUnit, type DocumentLinkInput } from '@/lib/hd/document-links'
+import { exemptionForCreate } from '@/lib/hd/document-exemption'
 
 export const dynamic = 'force-dynamic'
 
@@ -123,6 +124,12 @@ export async function POST(req: NextRequest) {
   const { shop, available } = await loadHdShopExtras(supabase, user.id)
   const defaults = workOrderDefaultColumns(shop, available)
 
+  // Migration 198: the fleet account's tax exemption is the work order's default (a
+  // work order arrives with no tax; it is priced under this at convert). One sent with
+  // the request is taken as sent, after the certificate check.
+  const exemption = await exemptionForCreate(supabase, user.id, body, { fleet_account_id: links.fleet_account_id })
+  if ('error' in exemption) return NextResponse.json({ error: exemption.error }, { status: 400 })
+
   // The highest existing number plus one, retried on a collision (lib/work-order-number).
   const { data, error } = await insertWithWorkOrderNumber(supabase, 'hd_work_orders', user.id, async work_order_number => {
     const row: Record<string, unknown> = {
@@ -154,6 +161,7 @@ export async function POST(req: NextRequest) {
       estimated_duration_hours,
       ...defaults,
       ...readings.update,
+      ...(exemption.value ? { tax_exemption: exemption.value } : {}),
     }
     // The linked unit's number, make, model and serial, recorded on the work order
     // where the form sent none - frozen there, never read live off the unit later.

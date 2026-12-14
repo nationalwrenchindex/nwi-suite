@@ -42,6 +42,8 @@ const REFRESH_KEYS = [
   'mileage_miles', 'mileage_rate', 'mileage_amount',
   'shop_supplies_percent_applied', 'shop_supplies_cap_applied', 'shop_supplies_fee',
   'diagnostic_fee', 'road_call_fee', 'service_call_fee', 'service_call_tax',
+  // Migration 198: the exemption the refreshed tax was figured under travels with it.
+  'tax_exemption',
 ] as const
 
 const usd = (n: unknown) => `$${(Math.round(Number(n ?? 0) * 100) / 100).toFixed(2)}`
