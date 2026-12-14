@@ -14,6 +14,10 @@ import { applyDiscount, discountLabel } from '@/lib/document-discount'
 import { useServiceCallSettingsState } from '@/lib/use-service-call-settings'
 import { serviceCallBuckets, serviceCallColumns, serviceCallSeed } from '@/lib/service-call'
 import ServiceCallField from '@/components/shared/ServiceCallField'
+import { customerExemption, exemptSettings } from '@/lib/tax-exemption'
+import TaxExemptionField, {
+  draftFromExemption, exemptionDraftError, exemptionFromDraft, type ExemptionDraft,
+} from '@/components/shared/TaxExemptionField'
 import {
   DiscountEditor, EMPTY_DISCOUNT, discountFromDraft, type DiscountDraft,
 } from '@/components/shared/DiscountEditor'
@@ -252,13 +256,29 @@ export default function InvoicesTab({ fromJobId }: { fromJobId?: string } = {}) 
   const callTotal = round2(callB.labor + callB.untaxed)
   const showCall  = callState.available && (callState.settings.bill || (callFee ?? 0) > 0)
 
+  // THE TAX EXEMPTION (migration 198), as on the LD quote form: the picked customer's
+  // default, editable for this invoice alone, applied per bucket to the settings it is
+  // priced under. An invoice made here straight from the Invoices tab took none before.
+  const [exDraft, setExDraft] = useState<ExemptionDraft>(() => draftFromExemption(null))
+  useEffect(() => {
+    if (!form.customer_id) { setExDraft(draftFromExemption(null)); return }
+    let live = true
+    fetch(`/api/customers/${form.customer_id}`)
+      .then(r => r.json())
+      .then(j => { if (live) setExDraft(draftFromExemption(customerExemption(j?.customer))) })
+      .catch(() => {})
+    return () => { live = false }
+  }, [form.customer_id])
+  const exemption = exemptionFromDraft(exDraft)
+  const invoiceTaxSettings = taxSettings ? (exemptSettings(taxSettings, exemption, null, taxSettings) ?? taxSettings) : null
+
   // ── Computed totals ──
   const subtotal  = callTotal > 0 ? round2(lineTotals.subtotal + callTotal) : round2(lineTotals.subtotal)
   const laborBase = round2(lineTotals.laborSubtotal)
   const partsBase = round2(lineTotals.partsTotal)
 
-  const tax    = taxSettings
-    ? computeTax({ parts: partsBase, labor: callB.labor > 0 ? round2(laborBase + callB.labor) : laborBase }, taxSettings)
+  const tax    = invoiceTaxSettings
+    ? computeTax({ parts: partsBase, labor: callB.labor > 0 ? round2(laborBase + callB.labor) : laborBase }, invoiceTaxSettings)
     : null
   const preDiscountTax = tax ? tax.taxAmount
     : callB.untaxed > 0 ? round2(round2(subtotal - callB.untaxed) * (form.tax_rate / 100))
@@ -315,6 +335,15 @@ export default function InvoicesTab({ fromJobId }: { fromJobId?: string } = {}) 
       setFormError(discountError)
       return
     }
+    if (exemptionDraftError(exDraft)) {
+      setFormError(exemptionDraftError(exDraft))
+      return
+    }
+    // The single-rate fallback cannot apply an exemption per bucket.
+    if (exemption && !tax) {
+      setFormError('Your tax settings are still loading. Try again in a moment.')
+      return
+    }
     if (!callState.loaded) {
       setFormError('Your shop settings are still loading. Try again in a moment.')
       return
@@ -349,6 +378,7 @@ export default function InvoicesTab({ fromJobId }: { fromJobId?: string } = {}) 
           terms:           form.terms || null,
           ...(fromJob ? { job_id: fromJob } : {}),
           ...(call && call.fee > 0 ? serviceCallColumns(call.fee, call.tax) : {}),
+          ...(exemption ? { tax_exemption: exemption } : {}),
         }),
       })
       const json = await res.json()
@@ -664,6 +694,9 @@ export default function InvoicesTab({ fromJobId }: { fromJobId?: string } = {}) 
               <div className="w-full max-w-md text-left py-1">
                 <DiscountEditor value={discountDraft} onChange={setDiscountDraft}
                   applied={discountApplied} error={discountError} />
+              </div>
+              <div className="w-full max-w-md text-left py-1">
+                <TaxExemptionField value={exDraft} onChange={setExDraft} disabled={submitting} testId="invoice-tax-exemption" />
               </div>
               <div className="flex items-center gap-4 text-sm">
                 <span className="text-white/40">Tax</span>

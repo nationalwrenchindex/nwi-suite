@@ -4,6 +4,7 @@ import { missingMigration142Column, withoutMigration142Columns } from '@/lib/mig
 import { isMissingServiceCallColumn, serviceCallFee, serviceCallFromBody, MIGRATION_180_MESSAGE } from '@/lib/service-call'
 import { createClient } from '@/lib/supabase/server'
 import { discountForWrite, isMissing165Column, MIGRATION_165_MESSAGE } from '@/lib/document-discount'
+import { exemptionForWrite, isMissing198Column, MIGRATION_198_MESSAGE } from '@/lib/tax-exemption'
 
 const INVOICE_SELECT = `
   *,
@@ -89,6 +90,9 @@ export async function POST(request: NextRequest) {
   const discount = discountForWrite(body.discount)
   if ('error' in discount) return NextResponse.json({ error: discount.error }, { status: 422 })
   if (Number(body.total) < 0) return NextResponse.json({ error: 'The total cannot be negative.' }, { status: 422 })
+  // Migration 198: the exemption the form priced this invoice under, checked.
+  const exemptionIn = exemptionForWrite(body.tax_exemption)
+  if ('error' in exemptionIn) return NextResponse.json({ error: exemptionIn.error }, { status: 422 })
 
   const invoiceRow = {
       user_id:         user.id,
@@ -122,6 +126,7 @@ export async function POST(request: NextRequest) {
       invoice_status:   body.invoice_status  ?? 'in_progress',
       // The service call fee (migration 180) and how it is taxed - only when sent.
       ...(serviceCallFromBody(body as Record<string, unknown>) ?? {}),
+      ...(exemptionIn.value ? { tax_exemption: exemptionIn.value } : {}),
   }
 
   let { data, error } = await supabase
@@ -167,6 +172,10 @@ export async function POST(request: NextRequest) {
 
   if (error && isMissing165Column(error)) {
     return NextResponse.json({ error: MIGRATION_165_MESSAGE }, { status: 409 })
+  }
+  // Before 198 an invoice WITH an exemption is refused, never saved untaxed without why.
+  if (error && isMissing198Column(error)) {
+    return NextResponse.json({ error: MIGRATION_198_MESSAGE }, { status: 409 })
   }
 
   if (error) {

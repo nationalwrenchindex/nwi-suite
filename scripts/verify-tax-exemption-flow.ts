@@ -16,6 +16,7 @@
 // Every row it creates is deleted in finally. Exit 1 on any failure.
 
 import { loadEnv, openSession, visibleText } from './lib/smoke-session'
+import { openBrowser } from './lib/headless'
 
 loadEnv()
 const BASE  = (process.env.PAGECHECK_BASE ?? process.env.BASE ?? 'https://tools.nationalwrenchindex.com').replace(/\/$/, '')
@@ -45,7 +46,7 @@ async function api(method: string, path: string, body?: unknown): Promise<{ stat
   const res = await fetch(`${BASE}${path}`, { method, headers: { cookie, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
   return { status: res.status, json: await res.json().catch(() => ({})) as Row }
 }
-const created = { quotes: new Set<string>(), workOrders: new Set<string>(), invoices: new Set<string>() }
+const created = { quotes: new Set<string>(), workOrders: new Set<string>(), invoices: new Set<string>(), jobs: new Set<string>() }
 let restoreCustomer: { id: string; cols: Row } | null = null
 
 async function cleanup(): Promise<void> {
@@ -53,6 +54,7 @@ async function cleanup(): Promise<void> {
   for (const id of created.invoices)   await fetch(`${SUPA}/rest/v1/invoices?id=eq.${id}`, { method: 'DELETE', headers: SVC_H })
   for (const id of created.workOrders) await fetch(`${SUPA}/rest/v1/work_orders?id=eq.${id}`, { method: 'DELETE', headers: SVC_H })
   for (const id of created.quotes)     await fetch(`${SUPA}/rest/v1/quotes?id=eq.${id}`, { method: 'DELETE', headers: SVC_H })
+  for (const id of created.jobs)       await fetch(`${SUPA}/rest/v1/jobs?id=eq.${id}`, { method: 'DELETE', headers: SVC_H })
   if (restoreCustomer) {
     await fetch(`${SUPA}/rest/v1/customers?id=eq.${restoreCustomer.id}`, { method: 'PATCH', headers: SVC_H, body: JSON.stringify(restoreCustomer.cols) })
     const back = (await rest(`customers?select=tax_exempt_parts,tax_exempt_labor,tax_exempt_certificate&id=eq.${restoreCustomer.id}`))[0]
@@ -62,6 +64,7 @@ async function cleanup(): Promise<void> {
   const left = (await rest(`invoices?select=id&id=in.(${ids(created.invoices)})`)).length
     + (await rest(`work_orders?select=id&id=in.(${ids(created.workOrders)})`)).length
     + (await rest(`quotes?select=id&id=in.(${ids(created.quotes)})`)).length
+    + (await rest(`jobs?select=id&id=in.(${ids(created.jobs)})`)).length
   record('every row this run created is deleted', left === 0, `${left} left`)
 }
 
@@ -147,6 +150,42 @@ async function run(): Promise<void> {
   const printed = !!text?.includes(`certificate ${CERT}`)
   record('the customer invoice prints the exemption and certificate', printed,
     printed ? `"certificate ${CERT}" on /invoice/<token>` : !tok ? `finalize -> ${fin.status}, no token` : text == null ? 'customer copy did not load' : 'not in the rendered page')
+
+  // ── A3: an invoice made straight from the Invoices tab ──
+  // The route: what the form sends is stored.
+  const direct = await api('POST', '/api/invoices', {
+    invoice_number: `${MARK}-TX-${Date.now()}`, customer_id: real!.customer_id, line_items: lines,
+    subtotal: partsSum + laborSum, tax_rate: 0, tax_amount: 0, tax_breakdown: breakdown, total: partsSum + laborSum,
+    status: 'draft', notes: `${MARK} Tx direct invoice`,
+    tax_exemption: { parts: true, labor: true, certificate: CERT, from: 'customer' },
+  })
+  const dId = (direct.json.invoice as Row | undefined)?.id as string | undefined
+  if (dId) created.invoices.add(dId)
+  const dRow = dId ? (await rest(`invoices?select=tax_exemption&id=eq.${dId}`))[0] : null
+  record('an invoice made from the Invoices tab stores the exemption it was priced under',
+    (direct.status === 201 || direct.status === 200) && (dRow?.tax_exemption as Row | null)?.certificate === CERT,
+    `-> ${direct.status} ${String(direct.json.error ?? '')} ${JSON.stringify(dRow?.tax_exemption)}`)
+
+  // The form: an appointment for the exempt customer opens the Invoices-tab form with
+  // that customer picked, and the exemption box comes up filled from the customer.
+  const job = (await (await fetch(`${SUPA}/rest/v1/jobs`, { method: 'POST', headers: { ...SVC_H, Prefer: 'return=representation' }, body: JSON.stringify({
+    user_id: OWNER, customer_id: real!.customer_id, vehicle_id: real!.vehicle_id ?? null,
+    job_date: new Date().toISOString().slice(0, 10), job_time: '09:30', service_type: 'Brake Service', services: ['Brake Service'],
+    status: 'scheduled', notes: `${MARK} Tx appointment`,
+  }) })).json() as Row[])[0]
+  if (!record('an appointment for the exempt customer is created', !!job?.id)) return
+  created.jobs.add(String(job.id))
+  const browser = await openBrowser(BASE, cookie).catch(e => { record('a headless browser opens', false, String(e)); return null })
+  if (!browser) return
+  try {
+    await browser.goto(`${BASE}/financials?tab=invoices&fromJob=${job.id}`)
+    const filled = await browser.waitFor<boolean>(
+      `[...document.querySelectorAll('[data-testid="invoice-tax-exemption"] input')].some(e => e.value === ${JSON.stringify(CERT)})`, 30000)
+    const boxes = await browser.eval<boolean[]>(`[...document.querySelectorAll('[data-testid="invoice-tax-exemption"] input[type=checkbox]')].map(e => e.checked)`)
+    record('the Invoices-tab form picks up the customer\'s exemption and certificate',
+      !!filled && Array.isArray(boxes) && boxes.length >= 2 && boxes.every(Boolean),
+      filled ? `certificate filled, boxes ${JSON.stringify(boxes)}` : 'the exemption box never showed the certificate')
+  } finally { await browser.close() }
 }
 
 ;(async () => {
