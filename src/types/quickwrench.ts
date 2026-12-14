@@ -34,6 +34,8 @@ export interface SelectedJob {
   hours:         number
   /** Set when the hours came from an AI estimate (lib/labor-estimate): shown beside them. */
   labor_estimate?: import('@/lib/labor-estimate').LaborEstimate | null
+  /** Typed by the tech in plain words, no job card (C5). Its hours come from the AI guide. */
+  typed?: boolean
 }
 
 // ─── Tech guide ───────────────────────────────────────────────────────────────
@@ -52,11 +54,16 @@ export interface TechGuidePart {
 }
 
 export interface TechGuide {
+  /** 'diagnostic' when the job is a symptom to diagnose; the steps are then the diagnostic procedure. */
+  kind?:   'repair' | 'diagnostic'
   torque:  TorqueSpec[]
   steps:   string[]
   tools:   string[]
   warning: string
+  /** The hours the line starts at: the AI range's midpoint in tenths, 0 when it gave none. */
   hours:   number
+  /** The AI range the hours came from (lib/labor-estimate). Absent on a guide built by hand. */
+  labor_estimate?: import('@/lib/labor-estimate').LaborEstimate | null
   // string[] = legacy format (backward compat); TechGuidePart[] = current format with demo pricing
   parts:   Array<TechGuidePart | string>
 }

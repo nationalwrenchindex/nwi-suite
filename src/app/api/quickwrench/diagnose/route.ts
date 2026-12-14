@@ -3,6 +3,8 @@ import { createClient } from '@/lib/supabase/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { hasQuickWrenchAccess } from '@/lib/subscription'
 import { generateDiagnostic } from '@/lib/gemini/client'
+// Dec 14, 2026: exact torque for this vehicle or the service manual - every LD answer.
+import { LD_TORQUE_RULE, stripGenericTorque } from '@/lib/ld-torque-rule'
 
 // Gemini + JSON parsing can take >10s; 60s prevents Vercel's default timeout kill.
 export const maxDuration = 60
@@ -24,7 +26,7 @@ Return a JSON object with these exact fields:
 - common_causes: array of cause strings, vehicle-specific, ordered by field frequency
 - related_codes: array of related DTC code strings
 - diagnostic_order: array of diagnostic step strings with exact specs (voltages, resistances, sensor ranges)
-- repair_steps: array of step-by-step repair procedure strings in the order a tech would perform them (remove, replace, torque, install) with torque specs, per-step special tools, per-step safety notes, part numbers, and whether the engine must be cold/warm/off
+- repair_steps: array of step-by-step repair procedure strings in the order a tech would perform them (remove, replace, torque, install) with torque specs ONLY as the exact figure for THIS vehicle (see TORQUE SPECS below), per-step special tools, per-step safety notes, part numbers, and whether the engine must be cold/warm/off
 - suggested_repair: field-realistic repair recommendation
 - parts_needed: array of parts typically needed. REQUIRED — never empty. Format each as 'Part Name — OEM Part# XXXXX (Aftermarket: Brand XXXXX) Est. $XX-$XX'. If numbers vary by build, note 'verify part number with VIN at dealer'
 - special_tools: string listing tools needed or 'None beyond standard hand tools and multimeter'
@@ -32,7 +34,9 @@ Return a JSON object with these exact fields:
 - safety_warnings: string with any safety precautions
 
 TECHNICAL SPECIFICITY — MANDATORY:
-All diagnostic steps must include exact voltage specs, resistance values, and sensor output ranges. Include OEM part numbers. Be vehicle-specific — not generic.`
+All diagnostic steps must include exact voltage specs, resistance values, and sensor output ranges. Include OEM part numbers. Be vehicle-specific — not generic.
+
+${LD_TORQUE_RULE}`
 
 const SYMPTOM_SYSTEM_ADDITION = `
 
@@ -94,9 +98,10 @@ function normalizeStructured(raw: unknown): DTCStructured {
     severity_description: asStr(o.severity_description),
     common_causes:        asStrArr(o.common_causes),
     related_codes:        asStrArr(o.related_codes),
-    diagnostic_order:     asStrArr(o.diagnostic_order),
-    repair_steps:         asStrArr(o.repair_steps),
-    suggested_repair:     asStr(o.suggested_repair),
+    // A torque RANGE never reaches the screen, cached answers included (lib/ld-torque-rule).
+    diagnostic_order:     asStrArr(o.diagnostic_order).map(stripGenericTorque),
+    repair_steps:         asStrArr(o.repair_steps).map(stripGenericTorque),
+    suggested_repair:     stripGenericTorque(asStr(o.suggested_repair)),
     parts_needed:         asStrArr(o.parts_needed),
     special_tools:        asStr(o.special_tools),
     labor_estimate:       asStr(o.labor_estimate),

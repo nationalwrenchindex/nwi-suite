@@ -3,6 +3,8 @@ import { createClient } from '@/lib/supabase/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { hasQuickWrenchAccess } from '@/lib/subscription'
 import { generateDiagnostic } from '@/lib/gemini/client'
+// Dec 14, 2026: exact torque for this vehicle or the service manual - every LD answer.
+import { LD_TORQUE_RULE, stripGenericTorque } from '@/lib/ld-torque-rule'
 
 // Gemini + JSON parsing can take >10s; 60s prevents Vercel's default timeout kill.
 export const maxDuration = 60
@@ -26,7 +28,7 @@ Return a JSON object with these exact fields:
 - related_codes: array of related DTC code strings
 - diagnostic_order: array of diagnostic step strings with exact specs (voltages, resistances, sensor ranges)
 - repair_steps: array of step-by-step repair procedure strings in the order a tech would perform them. These are REPAIR actions (remove, replace, torque, install) NOT diagnostic actions. Always include:
-  * Torque specifications where applicable (e.g. 'Torque manifold bolts to 18 ft-lbs in sequence')
+  * Torque specifications ONLY as the exact figure for THIS vehicle (see TORQUE SPECS below), otherwise 'torque to spec - check the service manual for this vehicle'
   * Special tool requirements per step
   * Safety notes per step (e.g. 'Allow exhaust to cool before handling')
   * Part numbers for components being replaced
@@ -36,8 +38,8 @@ Example steps:
   'Spray all manifold bolts with penetrating oil (PB Blaster). Wait 15 minutes.'
   'Remove upstream O2 sensor using O2 sensor socket. Note: sensor may be seized — do not force'
   'Remove 3 manifold-to-pipe flange bolts. Replace if corroded (Dorman 03102)'
-  'Install new catalytic converter. Torque flange bolts to 30 ft-lbs. Torque manifold bolts to 18 ft-lbs in star pattern'
-  'Install new upstream O2 sensor. Torque to 33 ft-lbs. Apply anti-seize to threads'
+  'Install new catalytic converter. Torque flange bolts, then manifold bolts in star pattern, to the exact spec for this vehicle'
+  'Install new upstream O2 sensor to the exact spec for this vehicle. Apply anti-seize to threads'
   'Clear DTCs. Perform drive cycle to verify repair'
 - suggested_repair: field-realistic repair recommendation
 - parts_needed: array of parts typically needed for this repair. REQUIRED — never return an empty array. Always include at minimum the primary failed component with OEM part number, and any sensors or gaskets typically replaced during this repair. Format each entry as: 'Part Name — OEM Part# XXXXX (Aftermarket: Brand XXXXX) Est. $XX-$XX'. If exact part numbers vary by build, state the part name and note 'verify part number with VIN at dealer'
@@ -46,7 +48,9 @@ Example steps:
 - safety_warnings: string with any safety precautions
 
 TECHNICAL SPECIFICITY — MANDATORY:
-All diagnostic steps must include exact voltage specs, resistance values, and sensor output ranges. Include OEM part numbers. Be vehicle-specific — not generic.`
+All diagnostic steps must include exact voltage specs, resistance values, and sensor output ranges. Include OEM part numbers. Be vehicle-specific — not generic.
+
+${LD_TORQUE_RULE}`
 
 function buildLdUserPrompt(
   code: string, year: string, make: string, model: string, engine: string, displayMessage: string,
@@ -96,9 +100,10 @@ function normalizeStructured(raw: unknown): DTCStructured {
     severity_description: asStr(o.severity_description),
     common_causes:        asStrArr(o.common_causes),
     related_codes:        asStrArr(o.related_codes),
-    diagnostic_order:     asStrArr(o.diagnostic_order),
-    repair_steps:         asStrArr(o.repair_steps),
-    suggested_repair:     asStr(o.suggested_repair),
+    // A torque RANGE never reaches the screen, cached answers included (lib/ld-torque-rule).
+    diagnostic_order:     asStrArr(o.diagnostic_order).map(stripGenericTorque),
+    repair_steps:         asStrArr(o.repair_steps).map(stripGenericTorque),
+    suggested_repair:     stripGenericTorque(asStr(o.suggested_repair)),
     parts_needed:         asStrArr(o.parts_needed),
     special_tools:        asStr(o.special_tools),
     labor_estimate:       asStr(o.labor_estimate),

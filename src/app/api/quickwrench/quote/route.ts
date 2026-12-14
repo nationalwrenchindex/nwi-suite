@@ -30,6 +30,8 @@ import { loadDocumentDefaults } from '@/lib/document-defaults.server'
 import { newDocumentServiceCall } from '@/lib/document-defaults'
 import { quickwrenchMoney, partsCostTotal, type QwJob } from '@/lib/quickwrench-money'
 import { readLaborEstimate } from '@/lib/labor-estimate'
+import { exemptSettings, exemptionForWrite, isMissing198Column, MIGRATION_198_MESSAGE } from '@/lib/tax-exemption'
+import { recordLaborAdjustments, type AdjustmentResult } from '@/lib/labor-adjustments'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -219,11 +221,18 @@ export async function POST(req: NextRequest) {
     .map(el => ({ description: String(el.description ?? ''), hours: n0(el.hours) }))
 
   // Priced here, under the shop's settings - never the client's totals.
+  // THE TAX EXEMPTION (migration 198): the customer's default from Intel Hub, as the
+  // Quote tab started it, or this quote's own override. Certificate required. Applied
+  // per bucket to the settings the quote is priced under, and stored on the quote.
+  const exemptionIn = exemptionForWrite((body as { tax_exemption?: unknown }).tax_exemption)
+  if ('error' in exemptionIn) return NextResponse.json({ error: exemptionIn.error }, { status: 422 })
+  const exemption = exemptionIn.value
+
   const defaults = await loadDocumentDefaults(supabase, user.id)
   const qm = quickwrenchMoney({
     jobs: qwJobs, extraLabor, laborRate, markupPct,
     taxPct:         body.tax_percent != null ? n0(body.tax_percent) : defaults.taxPct,
-    taxSettings:    defaults.taxSettings,
+    taxSettings:    exemptSettings(defaults.taxSettings, exemption, null, defaults.taxSettings),
     defaults,
     travelHours:    n0(body.travel_hours),
     mileageMiles:   n0(body.mileage_miles),
@@ -323,10 +332,16 @@ export async function POST(req: NextRequest) {
         quote_expires_at:     expiresAt,
         // Phase 8: multi-job JSONB
         jobs:                 isMultiJob ? (jobs as MultiJobEntry[]).map(j => ({ ...j, labor_rate: laborRate })) : [],
+        // Only when exempt, so a quote without one saves on a database without 198.
+        ...(exemption ? { tax_exemption: exemption } : {}),
       })
       .select('id')
       .single()
 
+    if (qtErr && exemption && isMissing198Column(qtErr)) {
+      // Never saved untaxed without the exemption on record: refused, and said why.
+      return NextResponse.json({ error: MIGRATION_198_MESSAGE }, { status: 409 })
+    }
     if (qtErr) {
       console.error('[quote] quotes insert failed:', qtErr)
       // Said, not swallowed: this answered 200 with no quote number, and the tech saw a
@@ -388,5 +403,20 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ quote: qwQuote, quoteId, quoteNumber, smsSent })
+  // ── Record every AI labor figure the shop overrode (lib/labor-adjustments) ──
+  // Nothing reads it yet. Best effort: it never fails the save. Never for 4a8c046f.
+  let laborAdjustments: AdjustmentResult | null = null
+  if (quoteId) {
+    laborAdjustments = await recordLaborAdjustments(supabase, qwJobs.map((j, i) => ({
+      key:            isMultiJob ? (jobs as MultiJobEntry[])[i]?.id ?? null : null,
+      description:    j.subtype,
+      billed_hours:   j.labor_hours,
+      labor_estimate: j.labor_estimate ?? null,
+    })), {
+      userId: user.id, suite: 'ld', source: 'quickwrench', documentType: 'quote', documentId: quoteId,
+      vehicle: { year: vehicle.year, make: vehicle.make, model: vehicle.model, engine: vehicle.engine, vin: vehicle.vin },
+    })
+  }
+
+  return NextResponse.json({ quote: qwQuote, quoteId, quoteNumber, smsSent, labor_adjustments: laborAdjustments })
 }
