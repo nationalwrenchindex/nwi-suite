@@ -137,7 +137,7 @@ async function run(): Promise<void> {
   const pubText = visibleText(pubHtml)
   record('the public approval page prints the exemption and certificate (allowlist)',
     pubText.includes(`Tax exempt (parts and labor) - certificate ${CERT}`),
-    !token ? 'no public token' : !pub?.ok ? `-> ${pub?.status}` : pubText.includes(CERT) ? 'certificate found, wording differs' : 'not on the page')
+    !token ? 'no public token' : !pub?.ok ? `-> ${pub?.status}` : pubText.includes(`Tax exempt (parts and labor) - certificate ${CERT}`) ? 'printed' : pubText.includes(CERT) ? 'certificate found, wording differs' : 'not on the page')
   record('its payload carries the buckets and certificate, not the internal "from" key',
     /\\?"tax_exemption\\?"\s*:/.test(pubHtml) && !/\\?"from\\?"\s*:\s*\\?"customer/.test(pubHtml),
     /\\?"from\\?"\s*:\s*\\?"customer/.test(pubHtml) ? '"from" shipped' : 'ok')
@@ -194,7 +194,7 @@ async function run(): Promise<void> {
   const pp = payTok ? await fetch(`${BASE}/hd/invoices/pay/${payTok}`) : null
   const ppText = pp?.ok ? visibleText(await pp.text()) : ''
   record('the customer pay page prints the certificate', ppText.includes(`Tax exempt (parts) - certificate ${CERT}`),
-    !payTok ? `token -> ${tk.status}` : !pp?.ok ? `-> ${pp?.status}` : 'not on the page')
+    !payTok ? `token -> ${tk.status}` : !pp?.ok ? `-> ${pp?.status}` : ppText.includes(CERT) ? 'printed' : 'not on the page')
   const pdf = await fetch(`${BASE}/api/hd/invoices/${invId}/pdf`, { headers: { cookie } })
   const pdfText = pdf.ok ? visibleText(await pdf.text()) : ''
   record('the PDF prints the certificate', pdfText.includes(`Tax exempt (parts) - certificate ${CERT}`), !pdf.ok ? `-> ${pdf.status}` : pdfText.includes(CERT) ? 'printed' : 'not in the PDF')
