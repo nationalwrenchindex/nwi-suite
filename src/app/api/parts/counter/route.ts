@@ -10,7 +10,9 @@
 //   build_date  2023, 2023-07 or 07/2023; narrows a build-date split
 //   configuration  as charted ("with smart power"); narrows a configuration split
 //   bm          a Thermo King BM number; narrows by BM range once ranges are recorded
-//   part_type   one part type from the list, exact
+//   part_type   one part type from the list, exact. NEVER applied to an exact part
+//               number (Dec 13): a tech typing 11-6182 gets 11-6182 whatever type is
+//               picked - the document lookup's rule (api/parts/search, Nov 6).
 //   q           a part number in any format, a cross number, or words ("lube filter",
 //               "drive belt" - words also match the role a part is charted for on the unit)
 //   show_unconfirmed=1  also return the weaker matches the chart suppressed, marked so
@@ -115,8 +117,12 @@ export async function GET(request: NextRequest) {
   const fitTrust  = (f: CatalogFitment): Trust => ({ tier: f.confidence, verified: f.verified })
   const digits = !!q && /[0-9]/.test(q)
   const words  = q && !digits ? q : null
+  // The typed text as an exact part number, through the one normalizer.
+  const exactKeys = digits ? partNumberSearchKeys(q!) : []
+  const isExact = (pt: CatalogPart) =>
+    exactKeys.length > 0 && exactKeys.includes(pt.part_number_normalized ?? normalizePartNumber(pt.part_number))
   const typeOk = (pt: CatalogPart) =>
-    (!partType || pt.part_type === partType) &&
+    (!partType || pt.part_type === partType || isExact(pt)) &&
     (!q || digits || typeSynonymMatches(pt.part_type, q) || textMatches(pt, q))
 
   const blankCard = (part: CatalogPart, over: Partial<Card>): Card => ({
@@ -147,7 +153,7 @@ export async function GET(request: NextRequest) {
     const candidates = unitRows.filter(f => {
       const pt = byId.get(f.part_id)!
       if (digits && !textMatches(pt, q)) return false
-      if (partType && pt.part_type !== partType) return false
+      if (partType && pt.part_type !== partType && !isExact(pt)) return false
       // Words name a part type, a description, or the role it is charted for on this unit.
       return typeOk(pt) || (!!words && !!f.role && roleMatches(f.role, words))
     })
@@ -223,7 +229,11 @@ export async function GET(request: NextRequest) {
       const numberHit = digits && textMatches(pt, q)
       if (digits && !numberHit && !crossHit.has(pt.id)) continue
       cards.push(blankCard(pt, {
-        matchedOn: digits ? (numberHit ? 'matched on part number' : 'matched on a cross-reference number') : 'matched on part type',
+        matchedOn: digits
+          ? (numberHit
+            ? (partType && pt.part_type !== partType ? `matched on part number - listed as ${pt.part_type}, not ${partType}` : 'matched on part number')
+            : 'matched on a cross-reference number')
+          : 'matched on part type',
       }))
     }
     // A number printed on an old part may be in no part row at all - only in a
