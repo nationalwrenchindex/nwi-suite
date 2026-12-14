@@ -25,6 +25,7 @@ import DocumentTermsBlock from '@/components/hd/DocumentTermsBlock'
 import { shopTimeZone, fmtShopDate } from '@/lib/shop-time'
 import { invoiceJobGroups } from '@/lib/hd/work-order-jobs'
 import { Fragment } from 'react'
+import { exemptionPrintLine, parseExemption } from '@/lib/tax-exemption'
 
 // The light "document" palette HD invoices use, not the dark HD suite chrome.
 const BG     = '#F4F5F7'
@@ -337,6 +338,12 @@ export default function PublicInvoicePay({ invoice: inv, branding }: Props) {
                   </span>
                   <span className="font-bold text-3xl" style={{ color: isVoid ? MUTED : ACCENT }}>{fmt(inv.total)}</span>
                 </div>
+                {/* Migration 198: why a bucket is untaxed, and the certificate it rests on. */}
+                {exemptionPrintLine(parseExemption((inv as Record<string, unknown>).tax_exemption)) && (
+                  <p className="text-xs mt-2" style={{ color: MUTED }} data-testid="tax-exemption-line">
+                    {exemptionPrintLine(parseExemption((inv as Record<string, unknown>).tax_exemption))}
+                  </p>
+                )}
               </div>
             </div>
 

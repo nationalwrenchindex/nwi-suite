@@ -46,15 +46,35 @@ export interface TotalsRowsOptions {
   laborHours: number
   /** The document's single recorded rate, only for a document with no breakdown. */
   taxPct:     number
+  /** True when part lines carry markups of their own that differ from markupText
+   *  (QuickWrench's per-part markup). The row then states no percentage. */
+  mixedMarkup?: boolean
 }
 
 const trimHours = (n: number) => String(Math.round(n * 100) / 100)
+
+/**
+ * The markup row's label. The percentage is printed ONLY when it is the markup the
+ * parts actually carry: base x that percent is the markup amount, to the cent. When
+ * lines carry their own markups (a per-part price in QuickWrench, an edited line), one
+ * percentage beside the total is a figure the document does not charge - so the row
+ * then reads "Parts Markup" with the amount alone. Non-percentage text ("markup not
+ * recorded") is printed as given.
+ */
+export function partsMarkupLabel(partsBase: number, markupAmt: number, markupText: string): string {
+  const pct = /^\s*(-?\d+(?:\.\d+)?)\s*%\s*$/.exec(markupText)
+  if (!pct) return `Parts Markup (${markupText})`
+  const r2 = (n: number) => Math.round(n * 100) / 100
+  return Math.abs(r2(partsBase * Number(pct[1]) / 100) - r2(markupAmt)) <= 0.01
+    ? `Parts Markup (${markupText.trim()})`
+    : 'Parts Markup'
+}
 
 export function documentTotalsRows(m: DocumentMoney, o: TotalsRowsOptions): TotalsRow[] {
   const rows: TotalsRow[] = []
   if (m.partsBase > 0) {
     rows.push({ key: 'parts_base', kind: 'parts_base', label: 'Parts Base', detail: null, amount: m.partsBase })
-    rows.push({ key: 'parts_markup', kind: 'parts_markup', label: `Parts Markup (${o.markupText})`, detail: null, amount: m.markupAmt })
+    rows.push({ key: 'parts_markup', kind: 'parts_markup', label: o.mixedMarkup ? 'Parts Markup' : partsMarkupLabel(m.partsBase, m.markupAmt, o.markupText), detail: null, amount: m.markupAmt })
   }
   if (m.laborSubtotal > 0) {
     rows.push({ key: 'labor', kind: 'labor', label: 'Labor',

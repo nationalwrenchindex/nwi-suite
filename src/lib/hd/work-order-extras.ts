@@ -43,6 +43,8 @@ import {
   type HdServiceCallSettings, type ServiceCallTax,
 } from '@/lib/hd/hd-extras'
 import { recordedTaxSettings, shiftCarriedTax } from '@/lib/hd/carried-tax'
+import { hdExemptSettings } from '@/lib/hd/document-exemption'
+import { parseExemption } from '@/lib/tax-exemption'
 
 const num = (v: unknown): number | null => {
   if (v === null || v === undefined || v === '') return null
@@ -191,9 +193,12 @@ export function workOrderExtrasUpdate(
     const after = { ...wo, ...update }
     const stored = extrasFromDocument(wo)
     const settings = recordedTaxSettings(wo.tax_breakdown, shop.taxSettings)
+    // Migration 198: an exempt bucket is priced untaxed from here on - drive time added
+    // to an exempt labor bucket is not taxed (lib/hd/document-exemption).
+    const nowSettings = hdExemptSettings(settings, parseExemption(wo.tax_exemption), null, shop.taxSettings)
     const before = { parts: stored.shopSupplies.amount, labor: round2(stored.travel.amount + hdTaxableFees(wo)) }
     const now    = { parts: price.extras.shopSupplies.amount, labor: round2(price.extras.travel.amount + hdTaxableFees(after)) }
-    const tax = shiftCarriedTax({ taxAmount: carried, breakdown: parseBreakdown(wo.tax_breakdown) }, before, now, settings)
+    const tax = shiftCarriedTax({ taxAmount: carried, breakdown: parseBreakdown(wo.tax_breakdown) }, before, now, settings, nowSettings)
     const taxDelta = round2(tax.taxAmount - carried)
     const subtotalDelta = round2(
       (price.extras.total + hdFeesTotal(after)) - (stored.total + hdFeesTotal(wo)),
@@ -203,7 +208,7 @@ export function workOrderExtrasUpdate(
     if (num(wo.total_amount) != null) update.total_amount = round2((num(wo.total_amount) ?? 0) + subtotalDelta + taxDelta)
     const d = parseDiscount(wo.discount)
     if (d) {
-      const pre = shiftCarriedTax({ taxAmount: d.tax_before, breakdown: d.pre_tax_breakdown }, before, now, settings)
+      const pre = shiftCarriedTax({ taxAmount: d.tax_before, breakdown: d.pre_tax_breakdown }, before, now, settings, nowSettings)
       update.discount = { ...d, tax_before: pre.taxAmount, pre_tax_breakdown: pre.breakdown, subtotal_before: round2(d.subtotal_before + subtotalDelta) }
     }
   }

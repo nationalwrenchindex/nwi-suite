@@ -25,6 +25,7 @@ import { Fragment } from 'react'
 import { isInvoiceLocked, holdsOlderCopy, lastSentAt, isDeletableDraft, canCustomerReturn } from '@/lib/hd/invoice-lock'
 import { CUSTOMER_RETURN_REASON, negativeStockWarning } from '@/lib/inventory/ledger'
 import ReturnPartsPanel from './ReturnPartsPanel'
+import { exemptionPrintLine, parseExemption } from '@/lib/tax-exemption'
 
 const ORANGE = '#FF6600'
 const BLUE   = '#2969B0'
@@ -547,6 +548,11 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                   <span className="font-bold text-base" style={{ color: '#1A1A1A' }}>TOTAL DUE</span>
                   <span className="font-bold text-3xl" style={{ color: 'var(--paper-text)' }}>{fmt(inv.total)}</span>
                 </div>
+                {exemptionPrintLine(parseExemption((inv as Record<string, unknown>).tax_exemption)) && (
+                  <p className="text-xs" style={{ color: 'var(--paper-muted)' }} data-testid="tax-exemption-line">
+                    {exemptionPrintLine(parseExemption((inv as Record<string, unknown>).tax_exemption))}
+                  </p>
+                )}
 
                 {/* NOT yet charged, and deliberately outside the totals column above —
                     the customer's copy must not imply a fee that has not been added.

@@ -22,6 +22,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { computeTax, type TaxBreakdown } from '@/lib/tax'
 import { loadTaxSettings } from '@/lib/tax-settings.server'
+import { accountExemption, hdExemptSettings } from '@/lib/hd/document-exemption'
+import type { TaxExemption } from '@/lib/tax-exemption'
 
 export interface InspectionInvoiceMoney {
   subtotal_labor:  number
@@ -35,6 +37,8 @@ export interface InspectionInvoiceMoney {
   tax_amount:      number
   tax_breakdown:   TaxBreakdown | null
   total:           number
+  /** Migration 198: the fleet account's exemption, when it has one - absent otherwise. */
+  tax_exemption?:  TaxExemption
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100
@@ -50,9 +54,12 @@ export async function inspectionInvoiceMoney(
   supabase:    SupabaseClient,
   userId:      string,
   laborAmount: number,
+  /** The invoice's fleet account: its tax exemption (migration 198) applies. */
+  fleetAccountId: string | null = null,
 ): Promise<InspectionInvoiceMoney> {
   const labor    = r2(laborAmount)
-  const settings = await loadTaxSettings(supabase, userId)
+  const exemption = fleetAccountId ? await accountExemption(supabase, userId, { fleet_account_id: fleetAccountId }) : null
+  const settings = hdExemptSettings(await loadTaxSettings(supabase, userId), exemption)
   const tax      = computeTax({ labor }, settings)
 
   return {
@@ -66,5 +73,6 @@ export async function inspectionInvoiceMoney(
     tax_amount:     tax.taxAmount,
     tax_breakdown:  tax.breakdown,
     total:          r2(labor + tax.taxAmount),
+    ...(exemption ? { tax_exemption: exemption } : {}),
   }
 }

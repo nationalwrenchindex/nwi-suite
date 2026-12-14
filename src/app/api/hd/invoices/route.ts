@@ -15,6 +15,7 @@ import { HD_INVOICE_LIST_SELECT, HD_INVOICE_DEFAULT_LIMIT, applyHDInvoiceListFil
 
 import { deductForInvoice, releaseAllocations } from '@/lib/inventory/ledger'
 import { linkDocumentFleetAndUnit, type DocumentLinkInput } from '@/lib/hd/document-links'
+import { exemptionForCreate } from '@/lib/hd/document-exemption'
 
 export const dynamic = 'force-dynamic'
 
@@ -176,6 +177,15 @@ export async function POST(req: NextRequest) {
     fleet_account_id: fleetLinks.fleet_account_id, unit_id: fleetLinks.unit_id,
   }, { skipUnit: !!fleetLinks.notice })
   const unitLinkNotice = [fleetLinks.notice, ...docLinks.notices].filter(Boolean).join(' ') || null
+
+  // Migration 198: the tax exemption the invoice's tax was figured under (the form's, or
+  // the quote's / work order's carried), checked - buckets plus a certificate number.
+  const exemption = await exemptionForCreate(supabase, user.id, invoiceBody as Record<string, unknown>,
+    { fleet_account_id: docLinks.fleet_account_id })
+  if ('error' in exemption) return NextResponse.json({ error: exemption.error }, { status: 400 })
+  delete (invoiceBody as Record<string, unknown>).tax_exemption
+  if (exemption.value) (invoiceBody as Record<string, unknown>).tax_exemption = exemption.value
+
   const baseRow   = { ...invoiceBody, user_id: user.id, invoice_number, unit_id: docLinks.unit_id, fleet_account_id: docLinks.fleet_account_id }
   const insertRow = { ...baseRow, parts_cost: costing.parts_cost, parts_sell: costing.parts_sell }
 

@@ -11,6 +11,7 @@
 // customer saw; the bill must say the same thing to the cent.
 
 import { readingsCarry } from '@/lib/hd/unit-hours'
+import { parseExemption } from '@/lib/tax-exemption'
 
 export function invoiceBodyFromQuote(q: Record<string, unknown>): Record<string, unknown> {
   const corp = !!q.has_corp_address
@@ -75,6 +76,10 @@ export function invoiceBodyFromQuote(q: Record<string, unknown>): Record<string,
     tax_rate:           q.tax_rate,
     tax_amount:         q.tax_amount,
     tax_breakdown:      q.tax_breakdown ?? null,
+    // Migration 198: the exemption the tax above was figured under, certificate and all.
+    // Sent even when null, so the invoice route takes it as sent and never adds the
+    // account's default onto a tax that was computed without it.
+    tax_exemption:      parseExemption(q.tax_exemption),
     total:              q.total,
     // Migration 168. q.total and the tax above are already after this discount; the
     // record says what came off and what the tax was before it.

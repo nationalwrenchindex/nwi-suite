@@ -15,6 +15,7 @@ import { formatOdometer, formatUnitHours } from '@/lib/hd/unit-hours'
 import { discountPrintLabel, parseDiscount } from '@/lib/document-discount'
 import { documentPaymentTerms, hdTermsBlockRows, parseTermsSnapshot } from '@/lib/document-terms'
 import { parseBreakdown, taxDisplayRows } from '@/lib/tax'
+import { exemptionPrintLine, parseExemption } from '@/lib/tax-exemption'
 import DocumentTermsBlock from '@/components/hd/DocumentTermsBlock'
 
 // The brand fills, unchanged, with DARK text: #1A1A1A is 4.99:1 on #E85D24 and 4.62:1
@@ -75,6 +76,8 @@ export interface PublicHDQuote {
   /** Migration 168: the discount and the terms this quote recorded. */
   discount?: unknown
   terms_snapshot?: unknown
+  /** Migration 198: what the quote is tax exempt on, with the certificate (allowlisted). */
+  tax_exemption?: unknown
   valid_until: string | null
   approved_at: string | null
   declined_at: string | null
@@ -321,6 +324,12 @@ export default function HDQuoteApprovalClient({
           </span>
           <span className="font-bold text-xl" style={{ color: 'var(--hd-text)' }}>{money(quote.total)}</span>
         </div>
+        {/* Migration 198: why a bucket is untaxed, with the certificate it rests on. */}
+        {exemptionPrintLine(parseExemption(quote.tax_exemption)) && (
+          <p className="text-xs mt-2" style={{ color: 'var(--hd-text-muted)' }} data-testid="tax-exemption-line">
+            {exemptionPrintLine(parseExemption(quote.tax_exemption))}
+          </p>
+        )}
         {/* The quote's own terms, else the ones it recorded, else nothing. Printed as
             "Net 30", never the stored code ("net30"). */}
         {paymentTerms && (

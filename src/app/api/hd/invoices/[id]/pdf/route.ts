@@ -30,6 +30,7 @@ import { extrasDisplayRows, extrasFromDocument } from '@/lib/billable-extras'
 import { invoiceJobGroups } from '@/lib/hd/work-order-jobs'
 import { sourceQuoteNumber } from '@/lib/hd/invoice-source'
 import { addressLine } from '@/lib/hd/address-print'
+import { exemptionPrintLine, parseExemption } from '@/lib/tax-exemption'
 
 /** Everything interpolated into the HTML below goes through this first. */
 function esc(v: unknown): string {
@@ -462,6 +463,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         ? pdfTaxRows.map((r, i) => `<div class="totals-row${i === 0 ? ' divider' : ''}" data-testid="tax-row"><span>${esc(r.text)}</span><span>${r.taxed ? fmt(r.amount) : '—'}</span></div>`).join('')
         : Number(inv.tax_amount) > 0 ? `<div class="totals-row divider" data-testid="tax-row"><span>Tax (${esc(inv.tax_rate)}%)</span><span>${fmt(inv.tax_amount)}</span></div>` : ''}
       <div class="totals-row total"><span>${inv.status === 'paid' ? 'Total Paid' : inv.status === 'void' ? 'Total' : 'Total Due'}</span><span>${fmt(inv.total)}</span></div>
+      ${(() => { const l = exemptionPrintLine(parseExemption((inv as { tax_exemption?: unknown }).tax_exemption)); return l ? `<div class="totals-row" data-testid="tax-exemption-line"><small>${esc(l)}</small></div>` : '' })()}
     </div>
   </div>
 

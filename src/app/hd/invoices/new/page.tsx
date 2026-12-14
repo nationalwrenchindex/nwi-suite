@@ -16,6 +16,11 @@ import { useHdFeeSettings, shopHdLaborRate } from '@/lib/hd/use-fee-settings'
 import { NO_HD_LABOR_RATE } from '@/lib/hd/labor-rate'
 import { taxDisplayRows } from '@/lib/tax'
 import { hdDocumentTax, hdTaxableBase } from '@/lib/hd/document-tax'
+import { hdExemptSettings } from '@/lib/hd/document-exemption'
+import { parseExemption } from '@/lib/tax-exemption'
+import TaxExemptionField, {
+  draftFromExemption, exemptionDraftError, exemptionFromDraft, type ExemptionDraft,
+} from '@/components/shared/TaxExemptionField'
 import { DEFAULT_HD_PARTS_MARKUP, sellPrice, lineAmount } from '@/lib/hd/parts-pricing'
 import AddressAutofill from '@/components/hd/AddressAutofill'
 import { money } from '@/lib/format'
@@ -187,6 +192,24 @@ export default function NewInvoicePage() {
   // Seed the tax rate from the tech's saved default. Only fills while the field is
   // still untouched at 0, so a rate typed while the fetch was in flight survives.
   const taxSettings = useTaxSettings()
+
+  // ── Tax exemption (migration 198, lib/hd/document-exemption) ─────────────
+  // The linked fleet account's exemption is this invoice's default, set when the link
+  // is (picked, handed off from a work order or QuickWrench); overridable here.
+  const [exDraft, setExDraft] = useState<ExemptionDraft>(() => draftFromExemption(null))
+  const exemptionKeyRef = useRef('')
+  useEffect(() => {
+    if (exemptionKeyRef.current === form.fleet_account_id) return
+    exemptionKeyRef.current = form.fleet_account_id
+    if (!form.fleet_account_id) return
+    let cancelled = false
+    fetch(`/api/hd/account-exemption?fleet_account_id=${encodeURIComponent(form.fleet_account_id)}`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (!cancelled && d) setExDraft(draftFromExemption(parseExemption(d.exemption))) })
+      .catch(() => { /* the tech can still set it here */ })
+    return () => { cancelled = true }
+  }, [form.fleet_account_id])
+
   useEffect(() => {
     if (taxSettings == null) return
     setForm(f => (f.tax_rate === 0
@@ -444,8 +467,16 @@ export default function NewInvoicePage() {
   const callFeeTaxed = serviceCallTax === 'none' ? 0 : callFee
   const taxBase = subtotalLabor + subtotalParts + diagFee + roadFee + callFee
 
-  const taxedPartsFlag = taxSettings?.tax_parts ?? true
-  const taxedLaborFlag = taxSettings?.tax_labor ?? true
+  // The shop's settings with the exemption applied: an exempt bucket is untaxed.
+  const exemption = exemptionFromDraft(exDraft)
+  const invoiceTaxSettings = hdExemptSettings({
+    tax_parts:      taxSettings?.tax_parts ?? true,
+    tax_labor:      taxSettings?.tax_labor ?? true,
+    tax_rate_parts: form.tax_rate,
+    tax_rate_labor: form.tax_rate_labor,
+  }, exemption)
+  const taxedPartsFlag = invoiceTaxSettings.tax_parts
+  const taxedLaborFlag = invoiceTaxSettings.tax_labor
 
   // ── Billable extras ──────────────────────────────────────────────────────
   // Supplies is a percentage of the PARTS subtotal only - never labour, and never
@@ -470,12 +501,7 @@ export default function NewInvoicePage() {
       travel:     extrasResult.travel.amount,
       supplies:   extrasResult.shopSupplies.amount,
     }),
-    {
-      tax_parts:      taxedPartsFlag,
-      tax_labor:      taxedLaborFlag,
-      tax_rate_parts: form.tax_rate,
-      tax_rate_labor: form.tax_rate_labor,
-    },
+    invoiceTaxSettings,
   )
   const subtotalWithExtras = parseFloat((taxBase + extras.subtotalDelta).toFixed(2))
   const taxWithExtras      = tax.taxAmount
@@ -489,6 +515,7 @@ export default function NewInvoicePage() {
     if (!form.customer_name.trim()) { setToast('Customer name is required.'); return }
     // Refuse rather than bill a figure that does not add up. Loud on purpose.
     if (extrasMismatch) { setToast('Cannot save: ' + extrasMismatch); return }
+    if (exemptionDraftError(exDraft)) { setToast('Cannot save: ' + exemptionDraftError(exDraft)); return }
     // "Save & Send" SENDS. It used to insert the invoice as 'sent' with a sent_at and
     // deliver nothing. Now it saves the invoice unsent and hands it to the send route,
     // which marks it sent only once the email or text is confirmed
@@ -560,6 +587,9 @@ export default function NewInvoicePage() {
         // supplies tax; mileage adds to the subtotal and attracts none.
         tax_amount:        taxWithExtras,
         total:             totalWithExtras,
+        // Migration 198. Always sent - null included - because the tax above was figured
+        // under it; the route never adds the account's default to a figured tax.
+        tax_exemption:     exemption,
         // Computed, stored with the rate in force so a reopen cannot re-price them.
         ...extrasColumns(extrasResult),
         notes:             form.notes || null,
@@ -876,6 +906,11 @@ export default function NewInvoicePage() {
                   again as "Tax on parts (7.75%)  $0.30", because the two-rate editor
                   was added alongside the taxDisplayRows summary instead of replacing
                   it. The percentage now appears once, as the field that sets it. */}
+              <div style={{ margin: '8px 0' }}>
+                <TaxExemptionField value={exDraft} onChange={setExDraft} disabled={saving} testId="hd-invoice-tax-exemption"
+                  tone="hd" accountWord="fleet account"
+                  inputStyle={{ border: `1px solid ${BORDER}`, borderRadius: 6, padding: '6px 10px', fontSize: 13 }} />
+              </div>
               <div style={{ borderTop: `1px solid ${BORDER}`, marginTop: 4 }}>
                 {([
                   { key: 'parts', label: 'parts', taxed: taxedPartsFlag, rate: form.tax_rate,       field: 'tax_rate',       amount: tax.breakdown?.parts?.amount ?? 0 },

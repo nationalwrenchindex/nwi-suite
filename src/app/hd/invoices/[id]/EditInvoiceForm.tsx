@@ -16,6 +16,10 @@ import {
   invoiceDoesNotAddUp, doesNotAddUpMessage, type InvoiceEditState,
 } from '@/lib/hd/invoice-edit-save'
 import { discountPrintLabel } from '@/lib/document-discount'
+import { useTaxSettings } from '@/lib/use-tax-settings'
+import TaxExemptionField, {
+  draftFromExemption, exemptionDraftError, exemptionFromDraft, type ExemptionDraft,
+} from '@/components/shared/TaxExemptionField'
 import { readingEditBody } from '@/lib/hd/unit-hours'
 import {
   DiscountEditor, draftFrom, discountFromDraft, type DiscountDraft,
@@ -74,6 +78,10 @@ export default function EditInvoiceForm({ invoice, shopLaborRate, shop = null }:
 
   const [saving, setSaving] = useState(false)
   const [correcting, setCorrecting] = useState(false)
+  // Migration 198: the invoice's tax exemption, priced on save by the server the same
+  // way (lib/hd/invoice-edit-save). The shop's terms are for a lifted bucket.
+  const [exDraft, setExDraft] = useState<ExemptionDraft>(() => draftFromExemption(opened.state.tax_exemption))
+  const shopTax = useTaxSettings()
   // The extras this invoice BILLS: the rates it recorded. Drive time or mileage it never
   // recorded can be added at the shop's rate now; a supplies percentage it never
   // recorded is never added.
@@ -147,7 +155,10 @@ export default function EditInvoiceForm({ invoice, shopLaborRate, shop = null }:
   // Priced against the invoice as opened: the extras at the rates it recorded, the
   // tax carried from what it stored plus the tax on whatever the edit changed. An
   // untouched invoice prices to exactly its stored figures.
-  const edited: InvoiceEditState = { ...form, lines: lineItems, travelHours, mileageMiles, discount: discountFromDraft(discountDraft) }
+  const edited: InvoiceEditState = {
+    ...form, lines: lineItems, travelHours, mileageMiles, discount: discountFromDraft(discountDraft),
+    tax_exemption: exemptionFromDraft(exDraft), shop_tax: shopTax ?? null,
+  }
   const price = priceInvoiceEdit(invoice, opened.state, edited)
   const subtotalLabor = price.subtotalLabor
   const subtotalParts = price.subtotalParts
@@ -164,6 +175,7 @@ export default function EditInvoiceForm({ invoice, shopLaborRate, shop = null }:
     // Refuse rather than bill a figure that does not add up. Loud on purpose.
     if (extrasMismatch) { setToast('Cannot save: ' + extrasMismatch); return }
     if (price.discountError) { setToast('Cannot save: ' + price.discountError); return }
+    if (exemptionDraftError(exDraft)) { setToast('Cannot save: ' + exemptionDraftError(exDraft)); return }
     // Only the fields this edit changed. Nothing changed means nothing is written.
     const body = {
       ...invoiceSaveBody(invoice, opened, edited),
@@ -372,6 +384,11 @@ export default function EditInvoiceForm({ invoice, shopLaborRate, shop = null }:
                   </div>
                 </>
               )}
+              <div style={{ margin: '8px 0' }}>
+                <TaxExemptionField value={exDraft} onChange={setExDraft} disabled={saving} testId="hd-invoice-edit-tax-exemption"
+                  tone="hd" accountWord="fleet account"
+                  inputStyle={{ border: `1px solid ${BORDER}`, borderRadius: 6, padding: '6px 10px', fontSize: 13 }} />
+              </div>
               <div className="flex items-center gap-3 py-2" style={{ borderTop: `1px solid ${BORDER}`, marginTop: 4 }}>
                 <span className="text-sm flex-1" style={{ color: MUTED }}>Tax %</span>
                 <input type="number" min={0} max={30} step={0.1} value={form.tax_rate_parts}

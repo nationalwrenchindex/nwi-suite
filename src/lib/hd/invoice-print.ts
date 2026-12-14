@@ -57,4 +57,4 @@ export const HD_INVOICE_PRINT_COLUMNS =
   'id, invoice_number, work_order_number, status, created_at, line_items, labor_rate, subtotal_labor, subtotal_parts, ' +
   'diagnostic_fee, road_call_fee, service_call_fee, travel_hours, travel_rate, travel_amount, mileage_miles, mileage_rate, ' +
   'mileage_amount, shop_supplies_fee, shop_supplies_percent_applied, shop_supplies_cap_applied, discount, tax_breakdown, ' +
-  'tax_amount, tax_rate, total'
+  'tax_amount, tax_rate, total, tax_exemption'
