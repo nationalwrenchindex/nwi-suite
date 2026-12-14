@@ -13,6 +13,7 @@ import { parseBreakdown, taxDisplayRows } from '@/lib/tax'
 import { discountPrintLabel, parseDiscount } from '@/lib/document-discount'
 import { exemptionPrintLine, parseExemption } from '@/lib/tax-exemption'
 import { cleanProcedure } from '@/lib/hd/procedures'
+import { viewedLine } from '@/lib/document-views'
 
 const ORANGE = '#FF6600'
 const BLUE   = '#2969B0'
@@ -95,6 +96,13 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
           </div>
           <QuoteDetailActions quoteId={q.id} quoteNumber={q.quote_number} quoteData={q} />
         </div>
+        {/* Opened by the customer (migration 199): shop only, never printed. */}
+        {(() => {
+          const line = viewedLine(q as Record<string, unknown>, q.status !== 'draft' && !!(q as Record<string, unknown>).public_token)
+          return line ? (
+            <p data-testid="hd-quote-viewed" className="print:hidden text-xs mb-3" style={{ color: 'var(--paper-muted)' }}>{line}</p>
+          ) : null
+        })()}
 
         {/* Outside the document card on purpose: it is not part of the quote. */}
         <DiagnosticReference snapshots={snapshots} variant="paper" />

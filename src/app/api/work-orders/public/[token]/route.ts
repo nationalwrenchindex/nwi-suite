@@ -53,13 +53,8 @@ export async function GET(
 
   const segments = shapeSegments(segRows)
 
-  // First view only, and never blocking the response — the page is the product, this
-  // is telemetry for the tech's "customer opened it" indicator.
-  if (!wo.customer_viewed_at) {
-    void sc.from('work_orders')
-      .update({ customer_viewed_at: new Date().toISOString() })
-      .eq('id', wo.id)
-  }
+  // Opens are counted by the page's beacon (POST ./view, lib/document-views), not by
+  // this read - the page refreshes through here after the customer responds.
 
   const customer = wo.customer as unknown as { first_name: string; last_name: string } | null
   const vehicle  = wo.vehicle  as unknown as { year: number | null; make: string; model: string } | null
