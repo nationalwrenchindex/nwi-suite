@@ -7,6 +7,9 @@ import { generateDiagnostic } from '@/lib/gemini/client'
 import { LD_TORQUE_RULE, TORQUE_SERVICE_MANUAL, sanitizeTorqueSpec, stripGenericTorque } from '@/lib/ld-torque-rule'
 import { rangeMidpoint, toTenthHour, type LaborEstimate } from '@/lib/labor-estimate'
 import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
+// The shared parts wording (Dec 19, 2026). This prompt keeps its stricter "no part number at
+// all" - its JSON carries a name and a quantity only.
+import { CROSS_REFERENCE_RULE, NO_PRICE_RULE } from '@/lib/ai-parts-rules'
 
 // The LD tech-guide prompt. Exported so scripts/verify-ld-torque-rule.ts reads exactly
 // what is sent. Dec 14, 2026: the generic lug-nut torque ranges are GONE (they taught
@@ -24,7 +27,11 @@ THE JOB may be a named repair, or the technician's own words for what they are d
 
 LABOR: "hours_low" and "hours_high" are the realistic labor time range, in hours, for a mobile mechanic doing this job on this vehicle. Equal when you would give one figure. HOURS ONLY - never a labor rate, a price, a cost or any dollar amount anywhere in the answer. The shop prices the hours itself.
 
-PARTS: give ONLY each part's plain name and quantity. Do NOT include any price, cost or dollar amount, and do NOT write a part number - never invent one. The technician enters every cost and number from their own supplier. Never name a reseller, retailer or marketplace (NAPA, AutoZone, O'Reilly, Carquest, RockAuto, eBay, Amazon or any other).
+PARTS: give ONLY each part's plain name and quantity. Do NOT include any price, cost or dollar amount, and do NOT write a part number - never invent one. The technician enters every cost and number from their own supplier.
+
+${CROSS_REFERENCE_RULE}
+
+${NO_PRICE_RULE}
 
 ${LD_TORQUE_RULE}
 

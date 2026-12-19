@@ -23,6 +23,8 @@ const MANUFACTURERS: Array<[RegExp, string]> = [
   [/^bosch\b/i, 'Bosch'], [/^denso\b/i, 'Denso'], [/^litt(?:el|le)fuse\b/i, 'Littelfuse'], [/^prestolite\b/i, 'Prestolite'],
   [/^leece[- ]?neville\b/i, 'Leece-Neville'], [/^red\s*dot\b/i, 'Red Dot'], [/^exide\b/i, 'Exide'],
   [/^bussmann\b/i, 'Bussmann'],
+  // Air brake makers (Dec 19, 2026: Haldex and Bendix numbers must pass the filter).
+  [/^haldex\b/i, 'Haldex'], [/^bendix\b/i, 'Bendix'], [/^meritor\b/i, 'Meritor'], [/^wabco\b/i, 'WABCO'],
 ]
 
 /** Resellers, retailers and marketplaces. Never printed beside a number. */
@@ -32,6 +34,9 @@ const RESELLERS: Array<[RegExp, string]> = [
   [/\bo['’]?reilly\b/i, "O'Reilly"], [/\brock\s*auto\b/i, 'RockAuto'], [/\bthermo\s*(?:by|-)\s*products\b/i, 'Thermo by Products'],
   [/\bwdpart\b/i, 'WDPART'], [/\btotal\s*parts\b/i, 'Total Parts'], [/\binterstate\s*mcbee\b/i, 'Interstate McBee'],
   [/\bamazon\b/i, 'Amazon'], [/\bdb\s*electrical\b/i, 'DB Electrical'],
+  // Dec 19, 2026: Automann numbers other makers' parts in its own catalog - a reseller SKU,
+  // never a cross-reference ("Automann cross-reference 179.SB3030S" reached a tech).
+  [/\bautomann\b/i, 'Automann'],
 ]
 /** First words that start advice or a category, not a company name. */
 const NOT_A_NAME = /^(check|see|verify|use|group|any|standard|universal|generic|common|various|custom|available|widely|oem|heavy|order|consult|contact|part|parts|number|example|e\.g\.?|or|and|similar|equivalent)$/i
@@ -81,6 +86,60 @@ function filterEntries(values: string, out: CrossFilterResult): string[] {
   return kept
 }
 
+// ── Inside a line (Dec 19, 2026) ─────────────────────────────────────────────────
+// The label rules above only see a cross-reference that STARTS a line. A model also
+// writes them mid-sentence: "OEM Haldex LC3030 or Bendix NT3030STD; Automann
+// cross-reference 179.SB3030S / 179.SB3030L". Before, only a name on the fixed
+// RESELLERS list was caught there, and Automann was not on it. Now two passes over
+// every other line:
+//   1. a labelled clause anywhere - "<Name> cross-reference|aftermarket|alternate|
+//      interchange <SKUs>" - is kept only when <Name> is a manufacturer; otherwise the
+//      whole clause, every SKU in its list, goes (a known reseller is reported in
+//      resellers, any other name in unknown - left out, never guessed);
+//   2. a known reseller's name followed by one or more SKUs is removed with all of them,
+//      labelled or not.
+
+/** A SKU: letters, digits, dots and dashes, with at least one digit. */
+const SKU = String.raw`#?(?=[\w.\-]*\d)[A-Za-z0-9][\w.\-]*`
+const SKU_LIST = String.raw`${SKU}(?:\s*(?:\/|,|\bor\b)\s*${SKU})*`
+const XREF_WORD = String.raw`(?:cross[- ]?ref(?:erence)?s?|aftermarket(?:\s+part)?|alternates?|interchange|sku|p\/n)`
+const NAME = String.raw`[A-Z][A-Za-z&'’-]*(?:\s+[A-Z][A-Za-z&'’-]*){0,2}`
+const LEAD = String.raw`(\s*[;,]\s*|\s+(?:or|and)\s+|\s+|^)`
+const NUMBER_WORD = String.raw`\s*(?:#|no\.?|number)?\s*:?\s*`
+
+function tidy(l: string): string {
+  return l.replace(/\(\s*\)|,\s*,/g, '').replace(/(?:\s*[;,/]|\s+(?:and|or))+\s*$/i, '')
+    .replace(/^\s*[;,/]\s*/, '').replace(/\s{2,}/g, ' ')
+}
+
+/** What a removed clause leaves behind: nothing after a separator, one space otherwise. */
+const gap = (lead: string) => (/[;,]/.test(lead) ? '' : lead.length ? ' ' : '')
+
+function filterInline(line: string, out: CrossFilterResult): string {
+  let l = line
+  let touched = false
+  // 1. "<Name> cross-reference <SKUs>" anywhere in the line.
+  const labelled = new RegExp(`${LEAD}(${NAME})\\s+${XREF_WORD}${NUMBER_WORD}(${SKU_LIST})`, 'g')
+  l = l.replace(labelled, (whole: string, lead: string, name: string, skus: string) => {
+    const first = skus.split(/\s*(?:\/|,|\bor\b)\s*/)[0]
+    const c = classify(`${name} ${first}`)
+    if (c.kind === 'keep') { out.kept.push(`${name} ${skus}`); return whole }
+    touched = true
+    if (c.kind === 'reseller') out.resellers.push(c.name)
+    else out.unknown.push(name.trim())
+    return gap(lead)
+  })
+  // 2. A known reseller's name and every SKU after it.
+  for (const [re, name] of RESELLERS) {
+    const withSkus = new RegExp(`${LEAD}${re.source}(?:\\s+${XREF_WORD})?${NUMBER_WORD}${SKU_LIST}`, 'gi')
+    if (withSkus.test(l)) {
+      out.resellers.push(name); touched = true
+      l = l.replace(withSkus, (_w: string, lead: string) => gap(lead))
+    }
+  }
+  return touched ? tidy(l) : l
+}
+
 /** Filter one AI parts answer. Pure. */
 export function filterCrossReferences(text: string): CrossFilterResult {
   const out: CrossFilterResult = { text: '', kept: [], resellers: [], unknown: [] }
@@ -104,13 +163,8 @@ export function filterCrossReferences(text: string): CrossFilterResult {
       if (kept.length) result.push(`${m[1]}Cross-reference${m[3]}${kept.join(', ')}`)
       continue
     }
-    // Anywhere else: an unambiguous reseller name beside a number is removed with it.
-    let l = line
-    for (const [re, name] of RESELLERS) {
-      const withSku = new RegExp(`${re.source}\\s*#?\\s*[A-Z0-9][\\w.\\-]*`, 'gi')
-      if (withSku.test(l)) { out.resellers.push(name); l = l.replace(withSku, '').replace(/\(\s*\)|,\s*,/g, '').replace(/\s{2,}/g, ' ') }
-    }
-    result.push(l)
+    // Anywhere else in a line (filterInline).
+    result.push(filterInline(line, out))
   }
   out.text = result.join('\n')
   out.resellers = [...new Set(out.resellers)]

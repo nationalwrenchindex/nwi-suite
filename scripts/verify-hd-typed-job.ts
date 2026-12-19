@@ -43,7 +43,7 @@ const WORDING = "Give the manufacturer's published torque figure for this specif
 check('the rule carries Brock\'s wording verbatim', HD_TORQUE_RULE.includes(WORDING))
 check('the rule says a published range is acceptable', /published range is acceptable/.test(HD_TORQUE_RULE))
 check('the truck prompt carries the rule', TRUCK_SYSTEM_PROMPT.includes(HD_TORQUE_RULE))
-check('the reefer prompt carries the rule', /\$\{HD_TORQUE_RULE\}\n\nCROSS-REFERENCES - THE RULE:/.test(REEFER_ROUTE.replace(/\r\n/g, '\n')))
+check('the reefer prompt carries the rule', /\$\{HD_TORQUE_RULE\}\n\n\$\{AI_PARTS_RULES\}/.test(REEFER_ROUTE.replace(/\r\n/g, '\n')))
 check('the ABS prompt is left alone (it already refuses any number not written in it)', !ABS_GEMINI_SYSTEM_PROMPT.includes(HD_TORQUE_RULE))
 check('reefer prompt: 26 electrical ranges, as before', elec(REEFER_ROUTE).length === 26, String(elec(REEFER_ROUTE).length))
 check('truck prompt: 7 electrical ranges, as before', elec(TRUCK_SYSTEM_PROMPT).length === 7, String(elec(TRUCK_SYSTEM_PROMPT).length))

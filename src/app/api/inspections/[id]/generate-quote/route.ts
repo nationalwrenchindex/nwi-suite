@@ -194,7 +194,7 @@ export async function POST(_req: Request, { params }: RouteContext) {
 
   // Priced through the one shared calculator (lib/quickwrench-money -> lib/document-money),
   // exactly as QuickWrench and the New Quote form price a job: one labour line per service
-  // at the shop's rate, the AI retail price as each part's customer price with its cost
+  // at the shop's rate, each part at a BLANK cost and price for the tech to fill (below)
   // kept on the line, shop supplies, the service call fee per its setting, and the tax in
   // a parts and a labor bucket. This used to total parts + labour + tax itself with no
   // extras, and stored labour only as labor_hours - which the quote editor, holding

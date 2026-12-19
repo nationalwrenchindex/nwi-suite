@@ -6,13 +6,15 @@ import { generateDiagnostic } from '@/lib/gemini/client'
 import { formatParts } from '@/lib/gemini/formatter'
 import { sendNewCacheAlert } from '@/lib/email-alerts'
 import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
+import { AI_PARTS_RULES, stripPartPrices } from '@/lib/ai-parts-rules'
 
 // THE CROSS-REFERENCE RULE, applied to every answer this route returns - fresh or
 // cached, since a cached answer can predate the rule: manufacturer numbers only, no
-// reseller / retailer / marketplace names or SKUs (src/lib/parts/cross-reference-filter).
+// reseller / retailer / marketplace names or SKUs (src/lib/parts/cross-reference-filter) - and,
+// since Dec 19, 2026, no price or cost range either (lib/ai-parts-rules stripPartPrices).
 // What is stored stays as the AI wrote it, so a later change to the rule re-applies.
 function served(text: string, cacheKey: string): string {
-  const f = filterCrossReferences(text)
+  const f = filterCrossReferences(stripPartPrices(text))
   if (f.unknown.length) console.log(`[hd/parts-manager] ${cacheKey}: left out unclassified names: ${f.unknown.join(', ')}`)
   return f.text
 }
@@ -28,7 +30,6 @@ When given a unit model and fault code, provide a complete parts list for that r
 3. Manufacturer cross-reference numbers if available - see CROSS-REFERENCES below
 4. Thread size, pressure rating, or electrical specs where relevant
 5. Quantity typically needed for the repair
-6. Approximate cost range if known
 
 FORMAT AS A CLEAN PARTS LIST:
 PARTS FOR [MANUFACTURER] [MODEL] — [CODE/FAULT]:
@@ -38,7 +39,6 @@ OEM Part Number: XXXXX (supersedes XXXXX)
 Cross-reference: [manufacturer] XXXXX
 Spec: [thread/pressure/voltage spec]
 Qty: [number]
-Est. Cost: $XX to $XX
 
 If part numbers are uncertain or vary by build year, state that clearly and tell the tech what to provide to their dealer for exact identification (serial number, compressor model, refrigerant type). Never guess part numbers. If uncertain, say so and provide the best available cross-reference information.
 
@@ -51,8 +51,7 @@ CRITICAL RULES:
 
 4. A parts list with 2 accurate parts is better than a parts list with 8 parts where 6 are wrong or unrelated.
 
-CROSS-REFERENCES - THE RULE:
-A cross-reference is a part number issued by the company that MANUFACTURES the part - for example WIX, Fleetguard, Donaldson, Baldwin, Woodward, Facet, Carrier, Delco. A reseller's SKU is NOT a cross-reference: "FridayParts 42-0100" is the OEM number with a seller's name on it, and "TES 10-42-100" is a shelf number. Never name a reseller, retailer or marketplace (FridayParts, TES, Diselmart, eBay, NAPA, Carquest, AutoZone, O'Reilly, RockAuto or any other) and never print their numbers. If you cannot tell whether a name is a manufacturer or a seller, leave it out.`
+${AI_PARTS_RULES}`
 
 export async function POST(req: NextRequest) {
   const supabase = await createClient()

@@ -55,8 +55,8 @@ check('a non-wheel published range is kept', /90-100 ft-lbs/.test(out) && /18-22
 check('a wheel range in the second sentence of a line is replaced, the first kept', /18-22 ft-lbs\. Torque the hub nut to the exact spec/.test(out), out.split('\n')[3])
 check('an exact wheel figure passes', stripWheelTorqueRanges('Torque lug nuts to 475 ft-lbs.') === 'Torque lug nuts to 475 ft-lbs.')
 check('a voltage range is never touched', stripWheelTorqueRanges('Wheel speed sensor reads 400-480VAC? No: 0.2-2.0 VAC at the wheel.') === 'Wheel speed sensor reads 400-480VAC? No: 0.2-2.0 VAC at the wheel.')
-check('the reefer route strips wheel ranges from every answer it returns (3 sites)',
-  (src('src/app/api/hd/quickwrench/route.ts').match(/stripWheelTorqueRanges\(filterCrossReferences\(/g) ?? []).length === 3)
+check('the reefer route strips wheel ranges from every answer it returns (typed job, cached, fresh, electrical)',
+  (src('src/app/api/hd/quickwrench/route.ts').match(/stripWheelTorqueRanges\(filterCrossReferences\(/g) ?? []).length === 4)
 check('the truck route strips wheel ranges from fresh, fallback and cached answers',
   (src('src/app/api/hd/truck-diagnostic/route.ts').match(/stripWheelTorqueRanges\(/g) ?? []).length === 3)
 

@@ -14,6 +14,7 @@ import { detectsHazard } from '@/lib/gemini/hazard'
 import { sendNewCacheAlert } from '@/lib/email-alerts'
 import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
 import { stripWheelTorqueRanges } from '@/lib/hd/torque-rule'
+import { stripPartPrices } from '@/lib/ai-parts-rules'
 import { cleanTypedJob, type HdEquipment } from '@/lib/hd/typed-job'
 import { typedJobDirective, typedJobSearchDirective, truckRouteSystemPrompt, TYPED_JOB_FORMAT_NOTE } from '@/lib/hd/typed-job-prompts'
 
@@ -194,7 +195,7 @@ export async function POST(req: NextRequest) {
         } catch (e) {
           console.error('[hd/truck-diagnostic] cache hit increment failed', e)
         }
-        return new Response(stripWheelTorqueRanges(cached.result_html), {
+        return new Response(stripPartPrices(stripWheelTorqueRanges(filterCrossReferences(cached.result_html).text)), {
           headers: {
             'Content-Type':      'text/plain; charset=utf-8',
             'Cache-Control':     'no-store, no-transform',
@@ -235,7 +236,9 @@ export async function POST(req: NextRequest) {
             })
             citations = cites
             // A typed job's parts: manufacturer cross-references only, never a reseller.
-            emit(stripWheelTorqueRanges(typedJob ? filterCrossReferences(formatted.trim()).text : formatted.trim()))
+            // Every answer, a diagnosis included (Dec 19, 2026): manufacturer cross-references
+            // only, no price, no wheel-fastener torque range.
+            emit(stripPartPrices(stripWheelTorqueRanges(filterCrossReferences(formatted.trim()).text)))
           }
         } catch (gemErr) {
           summarizeErr('gemini diagnostic', gemErr)
@@ -260,7 +263,7 @@ export async function POST(req: NextRequest) {
               .map(b => (b as Anthropic.TextBlock).text)
               .join('\n')
               .trim()
-            emit(stripWheelTorqueRanges(typedJob ? filterCrossReferences(t).text : t))
+            emit(stripPartPrices(stripWheelTorqueRanges(filterCrossReferences(t).text)))
           } catch (fallbackErr) {
             summarizeErr('haiku fallback', fallbackErr)
           }
