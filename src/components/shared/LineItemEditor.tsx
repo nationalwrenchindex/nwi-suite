@@ -235,6 +235,7 @@ export default function LineItemEditor({
   allowLabor = false,
   laborRate = 0,
   priceLabel = 'Base Price',
+  lockedReason,
 }: {
   items:       EditItem[]
   onChange:    (next: EditItem[]) => void
@@ -245,7 +246,13 @@ export default function LineItemEditor({
   laborRate?:  number
   /** "Base Price" where a markup is applied on save; "Price" where none is (invoices). */
   priceLabel?: string
+  /** Read-only, and why (Dec 19, 2026). Every row control - move, edit, REMOVE - is
+   *  disabled with this as its title, and the add buttons give way to the reason. A
+   *  locked work order used to pass a no-op onChange, so its remove button looked live
+   *  and silently did nothing. */
+  lockedReason?: string
 }) {
+  const locked = !!lockedReason
   const [editingId,   setEditingId]   = useState<string | null>(null)
   const [editingVals, setEditingVals] = useState<RowVals>(blankVals('part', laborRate))
   const [adding,      setAdding]      = useState<LineKind | null>(null)
@@ -357,16 +364,16 @@ export default function LineItemEditor({
             )
             const rowActions = (
               <>
-                <button type="button" onClick={() => move(index, -1)} disabled={index === 0} className="p-1 text-white/25 hover:text-white disabled:opacity-20 transition-colors rounded" title="Move up">
+                <button type="button" onClick={() => move(index, -1)} disabled={locked || index === 0} className="p-1 text-white/25 hover:text-white disabled:opacity-20 disabled:cursor-not-allowed transition-colors rounded" title={lockedReason ?? 'Move up'}>
                   <ArrowIcon up />
                 </button>
-                <button type="button" onClick={() => move(index, 1)} disabled={index === items.length - 1} className="p-1 text-white/25 hover:text-white disabled:opacity-20 transition-colors rounded" title="Move down">
+                <button type="button" onClick={() => move(index, 1)} disabled={locked || index === items.length - 1} className="p-1 text-white/25 hover:text-white disabled:opacity-20 disabled:cursor-not-allowed transition-colors rounded" title={lockedReason ?? 'Move down'}>
                   <ArrowIcon />
                 </button>
-                <button type="button" onClick={() => startEdit(li)} className="p-1.5 text-white/25 hover:text-orange transition-colors rounded" title="Edit item">
+                <button type="button" onClick={() => startEdit(li)} disabled={locked} className="p-1.5 text-white/25 hover:text-orange disabled:opacity-20 disabled:cursor-not-allowed disabled:hover:text-white/25 transition-colors rounded" title={lockedReason ?? 'Edit item'}>
                   <EditIcon />
                 </button>
-                <button type="button" onClick={() => remove(li._id)} className="p-1.5 text-white/25 hover:text-danger transition-colors rounded" title="Remove item">
+                <button type="button" onClick={() => remove(li._id)} disabled={locked} data-testid="line-remove" className="p-1.5 text-white/25 hover:text-danger disabled:opacity-20 disabled:cursor-not-allowed disabled:hover:text-white/25 transition-colors rounded" title={lockedReason ?? 'Remove item'} aria-label={lockedReason ? `Remove item - ${lockedReason}` : 'Remove item'}>
                   <TrashIcon />
                 </button>
               </>
@@ -409,7 +416,9 @@ export default function LineItemEditor({
         </div>
       ))}
 
-      {adding ? (
+      {locked ? (
+        <p className="border-t border-white/5 px-4 py-3 text-xs text-white/40" data-testid="line-items-locked">{lockedReason}</p>
+      ) : adding ? (
         <div className="border-t border-white/10">
           <RowForm
             kind={adding} vals={newVals} setVals={setNewVals}

@@ -26,6 +26,8 @@ import { flushPending } from '@/lib/hd/wo-pending'
 import type { Branding } from '@/lib/branding'
 import { money } from '@/lib/format'
 import { textTone, tint } from '@/lib/hd/text-tone'
+import { photoUploadMessage, type PhotoUploadStage } from '@/lib/hd/photo-upload-errors'
+import { exemptionPrintLine, parseExemption } from '@/lib/tax-exemption'
 
 const HD_ORANGE = '#E85D24'
 
@@ -43,6 +45,8 @@ type WO = {
   total_amount: number | null
   /** Migration 168: carried from the quote or set on the job. */
   discount?: unknown
+  /** Migration 198: the document's own exemption (null = not exempt). */
+  tax_exemption?: unknown
   current_setpoint: string | null
   started_at: string | null
   completed_at: string | null
@@ -227,6 +231,11 @@ export default function WorkOrderDetail({ workOrder: wo, photos: initialPhotos, 
     e.target.value = ''
 
     setUploading(u => ({ ...u, [category]: true }))
+    // THREE STAGES, THREE MESSAGES (Dec 19, 2026). One catch-all "Photo upload failed"
+    // hid which step broke: the phone could not read the picture, storage refused the
+    // file, or the photo was stored but not recorded on the work order. Each now says
+    // which, with the underlying reason (lib/hd/photo-upload-errors).
+    let stage: PhotoUploadStage = 'prepare'
     try {
       // 1400px / 0.82 are this screen's own values, passed explicitly so sharing the
       // helper does not quietly change the size or quality of HD job photos.
@@ -234,10 +243,12 @@ export default function WorkOrderDetail({ workOrder: wo, photos: initialPhotos, 
       const ext  = 'jpg'
       const path = `${workOrderId}/${category}/${Date.now()}.${ext}`
 
+      stage = 'store'
       const { error: uploadErr } = await supabase.storage
         .from('hd-work-order-photos')
         .upload(path, blob, { contentType: 'image/jpeg', upsert: false })
       if (uploadErr) throw uploadErr
+      stage = 'record'
 
       const { data: signedData } = await supabase.storage
         .from('hd-work-order-photos')
@@ -248,13 +259,16 @@ export default function WorkOrderDetail({ workOrder: wo, photos: initialPhotos, 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ file_url: path, file_name: file.name, category }),
       })
-      if (!res.ok) throw new Error('Metadata save failed')
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({})) as { error?: string }
+        throw new Error(j.error ?? `HTTP ${res.status}`)
+      }
       const { photo } = await res.json() as { photo: Photo }
 
       setPhotos(prev => [...prev, { ...photo, signedUrl: signedData?.signedUrl ?? null }])
     } catch (err) {
-      console.error(err)
-      alert('Photo upload failed. Please try again.')
+      console.error(`[hd photo upload: ${stage}]`, err)
+      alert(photoUploadMessage(stage, err))
     } finally {
       setUploading(u => ({ ...u, [category]: false }))
     }
@@ -714,6 +728,15 @@ export default function WorkOrderDetail({ workOrder: wo, photos: initialPhotos, 
           serial:       unitView.serial,
         }}
       />
+
+      {/* The work order's tax exemption (migration 198), said the way the quote page and
+          the printed documents say it - the tech sees why no tax is on a bucket before
+          the invoice does (Dec 19, 2026). Display only: set on the quote or customer. */}
+      {exemptionPrintLine(parseExemption(wo.tax_exemption)) && (
+        <div data-testid="tax-exemption-line" className="rounded-xl px-5 py-3 mb-6 text-sm" style={{ background: 'var(--hd-sunken)', border: '1px solid var(--hd-border)', color: 'var(--hd-text)' }}>
+          {exemptionPrintLine(parseExemption(wo.tax_exemption))}
+        </div>
+      )}
 
       <WorkOrderExtras workOrderId={workOrderId} locked={status === 'invoiced'} />
 

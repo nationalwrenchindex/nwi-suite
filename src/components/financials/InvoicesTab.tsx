@@ -1,13 +1,14 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
-import { useTaxSettings } from '@/lib/use-tax-settings'
+import { useTaxSettingsState } from '@/lib/use-tax-settings'
 import { computeTax, taxDisplayRows } from '@/lib/tax'
 import { computeTotals, toLineItems, type EditItem } from '@/components/shared/line-items'
 import LineItemEditor from '@/components/shared/LineItemEditor'
 import { useRouter } from 'next/navigation'
 import type { Invoice, InvoiceStatus, InvoiceProgressStatus, PaymentMethod } from '@/types/financials'
 import { money } from '@/lib/format'
+import { invoiceOpensFromList } from '@/lib/invoice-open'
 import { daysPastDue } from '@/lib/hd/payment-terms'
 import CustomerUnitPicker from '@/components/work-orders/CustomerUnitPicker'
 import { applyDiscount, discountLabel } from '@/lib/document-discount'
@@ -183,7 +184,11 @@ export default function InvoicesTab({ fromJobId }: { fromJobId?: string } = {}) 
   }, [])
 
   // ── New invoice form state ──
-  const taxSettings = useTaxSettings()
+  // THE DEFAULTS RACE (Dec 19, 2026). The tax settings arrive after the form opens; until
+  // they do, the form priced on its own tax_rate - 0 - so a fast tech saw 0% tax and could
+  // save it. "Not loaded" is a third state now: the tax and total say so, and save waits.
+  const taxState = useTaxSettingsState()
+  const taxSettings = taxState.settings
   const [form, setForm] = useState(() => ({
     invoice_number:  genInvoiceNumber(),
     po_number:       '',
@@ -337,6 +342,11 @@ export default function InvoicesTab({ fromJobId }: { fromJobId?: string } = {}) 
     }
     if (exemptionDraftError(exDraft)) {
       setFormError(exemptionDraftError(exDraft))
+      return
+    }
+    // Never saved on a rate that has not arrived (the defaults race).
+    if (!taxState.loaded) {
+      setFormError('Your tax settings are still loading. Try again in a moment.')
       return
     }
     // The single-rate fallback cannot apply an exemption per bucket.
@@ -708,7 +718,7 @@ export default function InvoicesTab({ fromJobId }: { fromJobId?: string } = {}) 
                   placeholder="0"
                 />
                 <span className="text-white/40 text-xs">%</span>
-                <span className="text-white w-24 text-right">{fmt(taxAmt)}</span>
+                <span className="text-white w-24 text-right" data-testid="invoice-tax-amount">{taxState.loaded ? fmt(taxAmt) : 'Loading…'}</span>
               </div>
               {/* What is being taxed, including what is not. Also the only place the
                   tech is told how a labor line is recognised on this form. */}
@@ -726,7 +736,7 @@ export default function InvoicesTab({ fromJobId }: { fromJobId?: string } = {}) 
               )}
               <div className="flex gap-8 text-base font-bold border-t border-dark-border pt-2 mt-1">
                 <span className="text-white">Total</span>
-                <span className="text-orange w-24 text-right">{fmt(total)}</span>
+                <span className="text-orange w-24 text-right">{taxState.loaded ? fmt(total) : '—'}</span>
               </div>
             </div>
 
@@ -795,11 +805,12 @@ export default function InvoicesTab({ fromJobId }: { fromJobId?: string } = {}) 
               const customerName = inv.customer
                 ? `${inv.customer.first_name} ${inv.customer.last_name}`
                 : '—'
-              const isNavigable = (
-                (inv.invoice_status === 'in_progress' && !!inv.source_quote_id) ||
-                inv.invoice_status === 'awaiting_payment' ||
-                inv.invoice_status === 'paid'
-              )
+              // The same statuses the invoice page renders (financials/invoices/[id]):
+              // in_progress opens the editor, awaiting_payment / paid the finalized view.
+              // A draft built from a work order or typed from scratch is in_progress with
+              // no source_quote_id - the old rule demanded a quote, so those drafts could
+              // not be opened from this list at all (Dec 19, 2026).
+              const isNavigable = invoiceOpensFromList(inv.invoice_status)
 
               return (
                 <div key={inv.id}
