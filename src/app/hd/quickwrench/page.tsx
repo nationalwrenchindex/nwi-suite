@@ -2352,6 +2352,7 @@ export default function HDQuickWrenchPage() {
           // A verified code's own times, else the labor the answer states, else none -
           // never the fixed 1.0 book / 1.5 mobile this used to send whatever was said.
           ...diagnosisHours(analysis, { book: bookTime, mobile: mobileTime }),
+          equipment_type:         'reefer' as const,
           requires_refrigeration: false,
           recharge_added:         false,
           part_number: '', quantity: 1, unit_cost: 0,
@@ -2406,6 +2407,7 @@ export default function HDQuickWrenchPage() {
           // The "Estimated Labor:" the answer states, its midpoint in tenths, marked
           // ESTIMATED - this was a fixed 1.0 book / 1.5 mobile whatever the AI said.
           ...diagnosisHours(truckAnalysis),
+          equipment_type:         'truck' as const,
           requires_refrigeration: false,
           recharge_added:         false,
           part_number: '', quantity: 1, unit_cost: 0,

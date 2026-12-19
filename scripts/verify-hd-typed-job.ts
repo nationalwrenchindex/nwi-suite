@@ -20,7 +20,7 @@ import { HD_TORQUE_RULE } from '../src/lib/hd/torque-rule'
 import { TRUCK_SYSTEM_PROMPT } from '../src/lib/hd/truck-diagnostic'
 import { ABS_GEMINI_SYSTEM_PROMPT } from '../src/lib/hd/trailer/abs-gemini-prompt'
 import {
-  typedJobLine, hdQuoteAdjustmentJobs, hdQuoteUnit, hdQuoteVehicle, cleanTypedJob, equipmentFromServiceType,
+  typedJobLine, hdQuoteAdjustmentJobs, hdQuoteUnit, hdQuoteVehicle, cleanTypedJob,
   EQUIPMENT_LABEL, TYPED_JOB_MAX,
 } from '../src/lib/hd/typed-job'
 import { TRAILER_SAFETY_ADDENDUM, truckRouteSystemPrompt, typedJobDirective } from '../src/lib/hd/typed-job-prompts'
@@ -115,21 +115,21 @@ check('the answer\'s safety warning renders through safetyBlocksFor', safetyBloc
 
 console.log('\nC. The override record - with the unit, never the demo account')
 const quoteRow = {
-  id: 'q-hd-1', service_type: 'Trailer Repair',
+  id: 'q-hd-1',
   unit_id: null, unit_number: 'T-114', unit_serial: '1UYVS2538', unit_manufacturer: 'Utility', unit_model: '3000R',
   truck_make: '', truck_model: '', truck_year: '', vin: '1UYVS2538AU000000',
   line_items: [
     overridden,                                    // AI 1.8, billed 2.5 -> recorded
     line,                                          // accepted as suggested -> not recorded
     { id: 'l-4', type: 'labor', description: 'Shop hours, no AI', mobile_hours: 3 },  // no estimate -> not considered
+    { id: 'l-6', type: 'labor', description: 'Older line, no machine', mobile_hours: 4, labor_estimate: line.labor_estimate },  // overridden, no equipment_type
     { id: 'l-5', type: 'part', description: 'Chamber', unit_cost: 89, labor_estimate: line.labor_estimate },  // a part -> not considered
   ],
 }
 const jobs = hdQuoteAdjustmentJobs(quoteRow)
-check('only AI-estimated labor lines are considered', jobs.length === 2, JSON.stringify(jobs.map(j => j.key)))
-check('a line\'s own equipment wins over the quote\'s service type', jobs.find(j => j.key === 'l-2')?.equipment_type === 'reefer' && jobs.find(j => j.key === 'l-1')?.equipment_type === 'trailer')
-check('service type maps to equipment when a line does not say',
-  equipmentFromServiceType('Reefer Diagnostic') === 'reefer' && equipmentFromServiceType('Truck Engine Diagnostic') === 'truck' && equipmentFromServiceType('Trailer Repair') === 'trailer' && equipmentFromServiceType('') === null)
+check('only AI-estimated labor lines are considered', jobs.length === 3, JSON.stringify(jobs.map(j => j.key)))
+check('each line\'s machine comes from the line', jobs.find(j => j.key === 'l-2')?.equipment_type === 'reefer' && jobs.find(j => j.key === 'l-1')?.equipment_type === 'trailer')
+check('a line without a machine records NULL, never a guess', jobs.find(j => j.key === 'l-6')?.equipment_type === null)
 
 const REAL = '11111111-2222-3333-4444-555555555555'
 const DEMO = '4a8c046f-7db3-42bb-8422-fd47efb7678c'
@@ -139,18 +139,19 @@ const hdCtx = (userId: string, existing?: string[]) => ({
 })
 const plan = planLaborAdjustments(jobs, hdCtx(REAL))
 const row = plan.rows[0]
-check('a real account: exactly the overridden line is recorded', plan.rows.length === 1 && row?.job_key === 'l-2')
+const row6 = plan.rows.find(r => r.job_key === 'l-6')
+check('a real account: exactly the 2 overridden lines are recorded', plan.rows.length === 2 && row?.job_key === 'l-2' && !!row6, JSON.stringify(plan.rows.map(r => r.job_key)))
 check('AI suggested and billed are both recorded', row?.ai_suggested === 1.8 && row?.billed_hours === 2.5 && row?.ai_low === 1.5 && row?.ai_high === 2)
 check('the job description is recorded', row?.job_description === 'x')
 check('the unit is recorded (201): equipment, number, serial, make, model',
   row?.equipment_type === 'reefer' && row?.unit_number === 'T-114' && row?.serial_number === '1UYVS2538' && row?.unit_manufacturer === 'Utility' && row?.unit_model === '3000R' && row?.unit_id === null)
 check('the VIN is recorded', row?.vin === '1UYVS2538AU000000')
-check('an HD line already recorded on this quote is not written again', planLaborAdjustments(jobs, hdCtx(REAL, ['l-2'])).rows.length === 0)
+check('an HD line already recorded on this quote is not written again', planLaborAdjustments(jobs, hdCtx(REAL, ['l-2'])).rows.map(r => r.job_key).join() === 'l-6')
 const demo = planLaborAdjustments(jobs, hdCtx(DEMO))
 check('4a8c046f (smoke/test account): NOTHING is recorded', demo.rows.length === 0 && LABOR_ADJUSTMENT_EXCLUDED_USERS.has(DEMO), `${demo.rows.length} rows, skipped=${demo.skipped}`)
-check('4a8c046f: the overrides are still counted and the skip says why', demo.overrides === 1 && !!demo.skipped)
+check('4a8c046f: the overrides are still counted and the skip says why', demo.overrides === 2 && !!demo.skipped)
 const ld = planLaborAdjustments(jobs, { ...hdCtx(REAL), unit: undefined })
-check('without a unit (LD) the 201 columns are not sent', ld.rows.length === 1 && !('unit_number' in ld.rows[0]))
+check('without a unit (LD) the 201 columns are not sent', ld.rows.length === 2 && !('unit_number' in ld.rows[0]))
 check('a missing-201-column error is recognised; another error is not',
   isMissing201Column('column "unit_model" of relation "labor_adjustments" does not exist')
   && isMissing201Column("Could not find the 'equipment_type' column of 'labor_adjustments' in the schema cache")

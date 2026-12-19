@@ -112,24 +112,17 @@ export function typedJobLine(input: {
 
 // ── Reading a saved HD quote for the override record ─────────────────────────────
 
-/** The quote's equipment from its service_type, when a line does not say. */
-export function equipmentFromServiceType(v: unknown): HdEquipment | null {
-  const s = String(v ?? '').toLowerCase()
-  if (/reefer/.test(s)) return 'reefer'
-  if (/trailer/.test(s)) return 'trailer'
-  if (/truck/.test(s)) return 'truck'
-  return null
-}
-
 const txt = (v: unknown): string | null => {
   const s = v === null || v === undefined ? '' : String(v).trim()
   return s || null
 }
 
-/** Every AI-estimated labor line on a stored hd_quotes row, as the recorder takes it. */
+/** Every AI-estimated labor line on a stored hd_quotes row, as the recorder takes it.
+ *  The machine comes from the LINE (hd_quotes has no service_type column): typed-job
+ *  lines and QuickWrench diagnosis lines both carry equipment_type; a line without one
+ *  records NULL - never a guess. */
 export function hdQuoteAdjustmentJobs(row: Record<string, unknown>): AdjustmentJob[] {
   const lines = Array.isArray(row.line_items) ? row.line_items as Array<Record<string, unknown>> : []
-  const fallback = equipmentFromServiceType(row.service_type)
   return lines
     .filter(l => (l.type ?? 'labor') === 'labor' && readLaborEstimate(l.labor_estimate))
     .map(l => ({
@@ -137,7 +130,7 @@ export function hdQuoteAdjustmentJobs(row: Record<string, unknown>): AdjustmentJ
       description:    String(l.description ?? ''),
       billed_hours:   Number(l.mobile_hours ?? 0),
       labor_estimate: readLaborEstimate(l.labor_estimate),
-      equipment_type: isHdEquipment(l.equipment_type) ? l.equipment_type : fallback,
+      equipment_type: isHdEquipment(l.equipment_type) ? l.equipment_type : null,
     }))
 }
 

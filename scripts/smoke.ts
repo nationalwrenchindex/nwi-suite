@@ -7482,7 +7482,7 @@ async function flowHt(): Promise<void> {
   const line = typedJobLine({ id: crypto.randomUUID(), job: `${MARK} ${job}`, equipment: 'reefer', answer, hours: billed })
   const body = {
     customer_name: `${MARK} typed job`, unit_manufacturer: 'Thermo King', unit_model: 'Precedent S-600', unit_serial: `${MARK}-HT`,
-    unit_number: 'HT-1', complaint: `${MARK} - typed job`, status: 'draft', service_type: 'Reefer Repair', line_items: [line],
+    unit_number: 'HT-1', complaint: `${MARK} - typed job`, status: 'draft', line_items: [line],
     labor_rate: 100, subtotal_labor: r2(billed * 100), subtotal_parts: 0, tax_rate: 0, tax_amount: 0, total: r2(billed * 100),
   }
   const q = await api('POST', '/api/hd/quotes', body)
