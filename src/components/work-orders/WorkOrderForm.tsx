@@ -41,6 +41,9 @@ import TaxExemptionField, {
   draftFromExemption, exemptionDraftError, exemptionFromDraft, type ExemptionDraft,
 } from '@/components/shared/TaxExemptionField'
 
+/** Why a locked work order's lines cannot be changed - said on every disabled control. */
+export const WO_LOCKED_REASON = 'This work order has been invoiced and is read-only.'
+
 export default function WorkOrderForm({
   workOrder,
   defaults,
@@ -529,8 +532,10 @@ export default function WorkOrderForm({
       <section className="nwi-card space-y-4">
         <p className="text-white/30 text-xs uppercase tracking-widest">Parts &amp; Labor</p>
 
+        {/* Locked: the editor's controls are DISABLED with the reason, never a no-op
+            onChange behind live-looking buttons (Dec 19, 2026). */}
         {isLocked
-          ? <LineItemEditor items={items} onChange={() => {}} allowLabor laborRate={laborRate} />
+          ? <LineItemEditor items={items} onChange={() => {}} allowLabor laborRate={laborRate} lockedReason={WO_LOCKED_REASON} />
           : <LineItemEditor items={items} onChange={setItems} allowLabor laborRate={laborRate} />}
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
