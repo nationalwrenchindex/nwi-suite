@@ -6,6 +6,9 @@ import { generateDiagnostic } from '@/lib/gemini/client'
 // Dec 14, 2026, revised Dec 19 (lib/hd/torque-rule): the published torque figure or range for this
 // vehicle or the service manual - and a wheel fastener exact or the manual, never a range.
 import { LD_TORQUE_RULE, stripGenericTorque } from '@/lib/ld-torque-rule'
+// Dec 19, 2026: part numbers, cross-references and prices - the one shared wording.
+import { AI_PARTS_RULES, stripPartPrices } from '@/lib/ai-parts-rules'
+import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
 
 // Gemini + JSON parsing can take >10s; 60s prevents Vercel's default timeout kill.
 export const maxDuration = 60
@@ -27,17 +30,19 @@ Return a JSON object with these exact fields:
 - common_causes: array of cause strings, vehicle-specific, ordered by field frequency
 - related_codes: array of related DTC code strings
 - diagnostic_order: array of diagnostic step strings with exact specs (voltages, resistances, sensor ranges)
-- repair_steps: array of step-by-step repair procedure strings in the order a tech would perform them (remove, replace, torque, install) with torque specs ONLY as the manufacturer's published figure or range for THIS vehicle - a wheel fastener exact only (see TORQUE SPECS below), per-step special tools, per-step safety notes, part numbers, and whether the engine must be cold/warm/off
+- repair_steps: array of step-by-step repair procedure strings in the order a tech would perform them (remove, replace, torque, install) with torque specs ONLY as the manufacturer's published figure or range for THIS vehicle - a wheel fastener exact only (see TORQUE SPECS below), per-step special tools, per-step safety notes, the manufacturer's part numbers when you have them (never invented - see PART NUMBERS below), and whether the engine must be cold/warm/off
 - suggested_repair: field-realistic repair recommendation
-- parts_needed: array of parts typically needed. REQUIRED — never empty. Format each as 'Part Name — OEM Part# XXXXX (Aftermarket: Brand XXXXX) Est. $XX-$XX'. If numbers vary by build, note 'verify part number with VIN at dealer'
+- parts_needed: array of the parts this repair needs. An empty array is a valid answer when you do not know them. Format each as 'Part Name — OEM Part# XXXXX' when you have the manufacturer's number, otherwise 'Part Name — verify part number with VIN at dealer'. No price and no aftermarket number (see PART NUMBERS and NO PRICES below)
 - special_tools: string listing tools needed or 'None beyond standard hand tools and multimeter'
 - labor_estimate: string with mobile field time estimate
 - safety_warnings: string with any safety precautions
 
 TECHNICAL SPECIFICITY — MANDATORY:
-All diagnostic steps must include exact voltage specs, resistance values, and sensor output ranges. Include OEM part numbers. Be vehicle-specific — not generic.
+All diagnostic steps must include exact voltage specs, resistance values, and sensor output ranges. Include the manufacturer's part numbers when you have them - never invent one. Be vehicle-specific — not generic.
 
-${LD_TORQUE_RULE}`
+${LD_TORQUE_RULE}
+
+${AI_PARTS_RULES}`
 
 const SYMPTOM_SYSTEM_ADDITION = `
 
@@ -103,7 +108,9 @@ function normalizeStructured(raw: unknown): DTCStructured {
     diagnostic_order:     asStrArr(o.diagnostic_order).map(stripGenericTorque),
     repair_steps:         asStrArr(o.repair_steps).map(stripGenericTorque),
     suggested_repair:     stripGenericTorque(asStr(o.suggested_repair)),
-    parts_needed:         asStrArr(o.parts_needed),
+    // No price and no reseller or aftermarket number reaches the screen, cached answers
+    // included (lib/ai-parts-rules, lib/parts/cross-reference-filter).
+    parts_needed:         asStrArr(o.parts_needed).map(p => stripPartPrices(filterCrossReferences(p).text).trim()).filter(Boolean),
     special_tools:        asStr(o.special_tools),
     labor_estimate:       asStr(o.labor_estimate),
     safety_warnings:      asStr(o.safety_warnings),

@@ -6,6 +6,9 @@ import { generateDiagnostic } from '@/lib/gemini/client'
 // Dec 14, 2026, revised Dec 19 (lib/hd/torque-rule): the published torque figure or range for this
 // vehicle or the service manual - and a wheel fastener exact or the manual, never a range.
 import { LD_TORQUE_RULE, stripGenericTorque } from '@/lib/ld-torque-rule'
+// Dec 19, 2026: part numbers, cross-references and prices - the one shared wording.
+import { AI_PARTS_RULES, stripPartPrices } from '@/lib/ai-parts-rules'
+import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
 
 // Gemini + JSON parsing can take >10s; 60s prevents Vercel's default timeout kill.
 export const maxDuration = 60
@@ -32,26 +35,28 @@ Return a JSON object with these exact fields:
   * Torque specifications ONLY as the manufacturer's published figure or range for THIS vehicle - a wheel fastener exact only (see TORQUE SPECS below), otherwise 'torque to spec - check the service manual for this vehicle'
   * Special tool requirements per step
   * Safety notes per step (e.g. 'Allow exhaust to cool before handling')
-  * Part numbers for components being replaced
+  * The manufacturer's part numbers for components being replaced, only when you have them - never invented (see PART NUMBERS below)
   * Whether engine must be cold, warm, or off for each step
 Example steps:
   'Allow exhaust system to cool completely — minimum 2 hours after last operation'
   'Spray all manifold bolts with penetrating oil (PB Blaster). Wait 15 minutes.'
   'Remove upstream O2 sensor using O2 sensor socket. Note: sensor may be seized — do not force'
-  'Remove 3 manifold-to-pipe flange bolts. Replace if corroded (Dorman 03102)'
+  'Remove 3 manifold-to-pipe flange bolts. Replace if corroded'
   'Install new catalytic converter. Torque flange bolts, then manifold bolts in star pattern, to the exact spec for this vehicle'
   'Install new upstream O2 sensor to the exact spec for this vehicle. Apply anti-seize to threads'
   'Clear DTCs. Perform drive cycle to verify repair'
 - suggested_repair: field-realistic repair recommendation
-- parts_needed: array of parts typically needed for this repair. REQUIRED — never return an empty array. Always include at minimum the primary failed component with OEM part number, and any sensors or gaskets typically replaced during this repair. Format each entry as: 'Part Name — OEM Part# XXXXX (Aftermarket: Brand XXXXX) Est. $XX-$XX'. If exact part numbers vary by build, state the part name and note 'verify part number with VIN at dealer'
+- parts_needed: array of the parts this repair needs - the primary failed component and any sensors or gaskets replaced with it. An empty array is a valid answer when you do not know them. Format each entry as 'Part Name — OEM Part# XXXXX' when you have the manufacturer's number, otherwise 'Part Name — verify part number with VIN at dealer'. No price and no aftermarket number (see PART NUMBERS and NO PRICES below)
 - special_tools: string listing tools needed or 'None beyond standard hand tools and multimeter'
 - labor_estimate: string with mobile field time estimate
 - safety_warnings: string with any safety precautions
 
 TECHNICAL SPECIFICITY — MANDATORY:
-All diagnostic steps must include exact voltage specs, resistance values, and sensor output ranges. Include OEM part numbers. Be vehicle-specific — not generic.
+All diagnostic steps must include exact voltage specs, resistance values, and sensor output ranges. Include the manufacturer's part numbers when you have them - never invent one. Be vehicle-specific — not generic.
 
-${LD_TORQUE_RULE}`
+${LD_TORQUE_RULE}
+
+${AI_PARTS_RULES}`
 
 function buildLdUserPrompt(
   code: string, year: string, make: string, model: string, engine: string, displayMessage: string,
@@ -105,7 +110,9 @@ function normalizeStructured(raw: unknown): DTCStructured {
     diagnostic_order:     asStrArr(o.diagnostic_order).map(stripGenericTorque),
     repair_steps:         asStrArr(o.repair_steps).map(stripGenericTorque),
     suggested_repair:     stripGenericTorque(asStr(o.suggested_repair)),
-    parts_needed:         asStrArr(o.parts_needed),
+    // No price and no reseller or aftermarket number reaches the screen, cached answers
+    // included (lib/ai-parts-rules, lib/parts/cross-reference-filter).
+    parts_needed:         asStrArr(o.parts_needed).map(p => stripPartPrices(filterCrossReferences(p).text).trim()).filter(Boolean),
     special_tools:        asStr(o.special_tools),
     labor_estimate:       asStr(o.labor_estimate),
     safety_warnings:      asStr(o.safety_warnings),

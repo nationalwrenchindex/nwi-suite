@@ -8,6 +8,8 @@ import { formatDiagnostic } from '@/lib/gemini/formatter'
 import { detectsHazard } from '@/lib/gemini/hazard'
 import { sendNewCacheAlert } from '@/lib/email-alerts'
 import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
+// Part numbers, cross-references and prices: the one shared wording (Dec 19, 2026).
+import { AI_PARTS_RULES, stripPartPrices } from '@/lib/ai-parts-rules'
 // Dec 19, 2026: torque only - the published figure or the service manual (Brock's wording).
 import { HD_TORQUE_RULE, stripWheelTorqueRanges } from '@/lib/hd/torque-rule'
 import { cleanTypedJob } from '@/lib/hd/typed-job'
@@ -189,7 +191,7 @@ TECHNICAL SPECIFICITY REQUIREMENTS — MANDATORY ON EVERY RESPONSE:
    - What a short circuit reads (near zero)
    - Temperature conditions if relevant
 
-3. PART NUMBERS: Always include OEM part numbers when known. Format as:
+3. PART NUMBERS: Include the manufacturer's part number when you have it from a source - never invent one (see PART NUMBERS - NEVER INVENT ONE below). Format as:
    'TK part number XXXXX' or 'Carrier part number XXXXX'
    If part number varies by model year, state: 'part number varies by build year — verify with serial number at dealer'
 
@@ -587,8 +589,7 @@ NEVER STATE A LABOR RATE OR A DOLLAR AMOUNT FOR LABOR, DIAGNOSTIC OR ROAD CALL T
 
 ${HD_TORQUE_RULE}
 
-CROSS-REFERENCES - THE RULE:
-A cross-reference is a part number issued by the company that MANUFACTURES the part - for example WIX, Fleetguard, Donaldson, Baldwin, Woodward, Facet, Carrier, Delco. A reseller's SKU is NOT a cross-reference: "FridayParts 42-0100" is the OEM number with a seller's name on it, and "TES 10-42-100" is a shelf number. Never name a reseller, retailer or marketplace (FridayParts, TES, Diselmart, eBay, NAPA, Carquest, AutoZone, O'Reilly, RockAuto or any other) and never print their numbers. If you cannot tell whether a name is a manufacturer or a seller, leave it out.
+${AI_PARTS_RULES}
 
 NOTE TO DISPLAY ON EVERY QUOTE:
 "Mobile field time reflects real world conditions — working without a lift, in weather, without dealer tooling. Book time is dealer flat rate for a controlled shop environment."
@@ -914,7 +915,7 @@ TECHNICAL SPECIFICITY REQUIREMENTS — MANDATORY ON EVERY RESPONSE:
    - What a short circuit reads (near zero)
    - Temperature conditions if relevant
 
-3. PART NUMBERS: Always include OEM part numbers when known. Format as:
+3. PART NUMBERS: Include the manufacturer's part number when you have it from a source - never invent one (see PART NUMBERS - NEVER INVENT ONE below). Format as:
    'TK part number XXXXX' or 'Carrier part number XXXXX'
    If part number varies by model year, state: 'part number varies by build year — verify with serial number at dealer'
 
@@ -981,6 +982,8 @@ Never splice by twisting and taping — number one cause of future electrical pr
 DIELECTRIC GREASE — MANDATORY: Apply dielectric grease to ALL electrical connectors during reassembly. A single tube of dielectric grease prevents more nuisance callbacks than most parts replacements. Every connector you touch during diagnosis — not just the failed component.
 
 GOLDEN RULE OF ELECTRICAL DIAGNOSIS: Never replace a component until you have proven with your multimeter that the component has failed. Parts cannon approach costs the customer money and does not build your reputation.
+
+${AI_PARTS_RULES}
 
 Respond in plain text only. No JSON. No code blocks. No markdown. Use these exact section headers followed by a colon on their own line:
 
@@ -1170,7 +1173,8 @@ export async function POST(req: NextRequest) {
           .trim()
       }
       if (!analysis) throw new Error('No analysis produced')
-      return NextResponse.json({ analysis, tk_sources: [], alarm_pattern: null, disclaimer: null })
+      // The same parts rules on the way out as every other HD answer (lib/ai-parts-rules).
+      return NextResponse.json({ analysis: stripPartPrices(stripWheelTorqueRanges(filterCrossReferences(analysis).text)), tk_sources: [], alarm_pattern: null, disclaimer: null })
     } catch (err) {
       console.error('[hd/quickwrench] Electrical AI call failed', err)
       return NextResponse.json({
@@ -1238,7 +1242,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'That job could not be answered right now. Try again.' }, { status: 502 })
     }
     return NextResponse.json({
-      analysis:      stripWheelTorqueRanges(filterCrossReferences(jobText).text),
+      analysis:      stripPartPrices(stripWheelTorqueRanges(filterCrossReferences(jobText).text)),
       job:           typedJob,
       equipment:     'reefer',
       tk_sources:    [],
@@ -1358,7 +1362,7 @@ export async function POST(req: NextRequest) {
         : alarmSources.length > 0 ? 'verified' : 'ai'
       return NextResponse.json({
         // The cross-reference rule, on a cached answer that may predate it.
-        analysis:      stripWheelTorqueRanges(filterCrossReferences(cached.result_html).text),
+        analysis:      stripPartPrices(stripWheelTorqueRanges(filterCrossReferences(cached.result_html).text)),
         tk_sources:    responseSources,
         alarm_pattern: alarmPattern,
         disclaimer,
@@ -1572,7 +1576,7 @@ If the code is confirmed correct and you cannot find information — contact you
 
   return NextResponse.json({
     // Manufacturer cross-references only - no reseller names or SKUs.
-    analysis:      stripWheelTorqueRanges(filterCrossReferences(analysis).text),
+    analysis:      stripPartPrices(stripWheelTorqueRanges(filterCrossReferences(analysis).text)),
     tk_sources:    responseSources,
     alarm_pattern: alarmPattern,
     disclaimer,
