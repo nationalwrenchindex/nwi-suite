@@ -19,7 +19,7 @@ import { customerExemption, exemptSettings } from '@/lib/tax-exemption'
 import TaxExemptionField, {
   draftFromExemption, exemptionDraftError, exemptionFromDraft, type ExemptionDraft,
 } from '@/components/shared/TaxExemptionField'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import CustomerUnitPicker from '@/components/work-orders/CustomerUnitPicker'
 import LineItemEditor from '@/components/shared/LineItemEditor'
 import { totalLaborHours, type EditItem } from '@/components/shared/line-items'
@@ -36,14 +36,19 @@ import ServiceCallField from '@/components/shared/ServiceCallField'
 import DocumentTotals from '@/components/shared/DocumentTotals'
 import OdometerField from '@/components/shared/OdometerField'
 import { odometerBody } from '@/lib/odometer'
+import { defaultsReady, initialRates, ratesSeeded, rateWaitingText, seedUntouchedRates, type DocumentRates } from '@/lib/document-rate-seed'
 
 export default function NewQuoteForm({
   defaults,
+  defaultsState,
   seed = BLANK_QUOTE_SEED,
   onCreated,
   onCancel,
 }: {
   defaults: { labor_rate: number; markup_percent: number; tax_percent: number }
+  /** useDocumentDefaults' loaded/failed. Until loaded (and not failed) `defaults` are
+   *  NO_DOCUMENT_DEFAULTS zeroes and must not be seeded (lib/document-rate-seed). */
+  defaultsState: { loaded: boolean; failed: boolean }
   /**
    * Optional origin. The blank path passes none.
    *
@@ -86,6 +91,28 @@ export default function NewQuoteForm({
 
   // Parts and labour are LINES, in the same editor the quote and the work order use -
   // several labour lines if the job has several, each with what the work involves.
+  // THE RATES (lib/document-rate-seed): null until the shop's defaults have arrived,
+  // then seeded ONCE into whatever is still null. useState(defaults.x) captured the
+  // pre-fetch zeroes forever and saved quotes at $0/hr with no tax.
+  const ready = defaultsReady(defaultsState)
+  const [rates, setRates] = useState<DocumentRates>(() => initialRates(defaults, ready))
+  // The appointment's labor line, created before the rate is known, gets the rate when it lands.
+  const seedLaborPending = useRef(!ready && (seed.laborHours ?? 0) > 0)
+  useEffect(() => {
+    if (!ready) return
+    setRates(r => seedUntouchedRates(r, defaults, ready))
+    if (seedLaborPending.current) {
+      seedLaborPending.current = false
+      // Only while it still holds the placeholder 0 - never over a price the tech typed.
+      setItems(its => its.map(i => i._id === 'seed-labor' && i.unit_price === 0 ? { ...i, unit_price: defaults.labor_rate } : i))
+    }
+  }, [ready, defaults])
+  const laborRate = rates.labor_rate ?? 0
+  const markupPct = rates.markup_percent ?? 0
+  const taxPct    = rates.tax_percent ?? 0
+  const seeded    = ratesSeeded(rates)
+  const setRate = (k: keyof DocumentRates) => (v: number) => setRates(r => ({ ...r, [k]: v }))
+
   const [items, setItems] = useState<EditItem[]>(() => [
     ...(seed.lines ?? []).map((l, i) => ({
       _id: `seed-${i}`, description: l.description, quantity: l.quantity, unit_price: l.unit_price,
@@ -93,13 +120,9 @@ export default function NewQuoteForm({
     })),
     ...((seed.laborHours ?? 0) > 0 ? [{
       _id: 'seed-labor', kind: 'labor' as const, description: 'Labor', part_number: '',
-      quantity: seed.laborHours ?? 0, unit_price: defaults.labor_rate,
+      quantity: seed.laborHours ?? 0, unit_price: ready ? defaults.labor_rate : 0,
     }] : []),
   ])
-  // The rate a new labour line starts at, stored as the quote's labor_rate.
-  const [laborRate,  setLaborRate]  = useState(defaults.labor_rate)
-  const [markupPct,  setMarkupPct]  = useState(defaults.markup_percent)
-  const [taxPct,     setTaxPct]     = useState(defaults.tax_percent)
   const [discountDraft, setDiscountDraft] = useState<DiscountDraft>(EMPTY_DISCOUNT)
 
   const [saving, setSaving] = useState(false)
@@ -135,6 +158,13 @@ export default function NewQuoteForm({
 
   async function submit() {
     setError(null)
+    // Never price or save on rates that have not arrived (lib/document-rate-seed).
+    if (!seeded) {
+      setError(defaultsState.failed
+        ? 'Your shop settings did not load, so this quote has no labor rate, markup or tax. Reload the page and try again.'
+        : 'Your shop settings are still loading. Try again in a moment.')
+      return
+    }
     if (items.length === 0) {
       setError('Add a labor or part line before saving.')
       return
@@ -231,9 +261,12 @@ export default function NewQuoteForm({
       {/* ── Lines: labour and parts ── */}
       <div className="space-y-2">
         <p className="nwi-label">Labor and parts</p>
-        <LineItemEditor items={items} onChange={setItems} allowLabor laborRate={laborRate} />
+        {/* A labor line added before the rate lands would start at $0 - the editor waits too. */}
+        {seeded
+          ? <LineItemEditor items={items} onChange={setItems} allowLabor laborRate={laborRate} />
+          : <p className="text-white/40 text-sm py-2" data-testid="quote-lines-waiting">{defaultsState.failed ? 'Your shop settings did not load. Reload the page to add lines.' : 'Loading your labor rate…'}</p>}
         <p className="text-white/25 text-[11px]">
-          Parts: enter what you pay. The {markupPct}% markup is added for the customer.
+          Parts: enter what you pay. {seeded ? `The ${markupPct}% markup is added for the customer.` : 'Your markup is loading.'}
           Labor: hours at the rate on the line.
         </p>
       </div>
@@ -241,16 +274,19 @@ export default function NewQuoteForm({
       {/* ── Rates ── */}
       <div className="grid grid-cols-3 gap-3">
         {([
-          ['Rate for new labor lines', laborRate,  setLaborRate,  1],
-          ['Markup %',                 markupPct,  setMarkupPct,  1],
-          ['Tax %',                    taxPct,     setTaxPct,     0.001],
-        ] as const).map(([label, value, set, step]) => (
+          ['Rate for new labor lines', 'labor_rate',     1,     'quote-rate-labor'],
+          ['Markup %',                 'markup_percent', 1,     'quote-rate-markup'],
+          ['Tax %',                    'tax_percent',    0.001, 'quote-rate-tax'],
+        ] as const).map(([label, key, step, testId]) => (
           <div key={label}>
             <label className="nwi-label">{label}</label>
+            {/* Null = not arrived yet: disabled and saying so, never a 0 that looks real. */}
             <input
               type="number" min={0} step={step} className="nwi-input text-sm w-full"
-              value={value} disabled={saving}
-              onChange={e => set(Number(e.target.value) || 0)}
+              data-testid={testId}
+              value={rates[key] ?? ''} disabled={saving || rates[key] === null}
+              placeholder={rates[key] === null ? rateWaitingText(defaultsState) : undefined}
+              onChange={e => setRate(key)(Number(e.target.value) || 0)}
             />
           </div>
         ))}
@@ -314,14 +350,18 @@ export default function NewQuoteForm({
       {/* ── Totals: the shared calculator's answer in the shared rows - the same rows the
           quote editor and the work order print (lib/document-totals). ── */}
       <div className="pt-3 border-t border-white/8">
-        <DocumentTotals money={docMoney} markupText={`${markupPct}%`} laborHours={laborHours} taxPct={taxPct} />
+        {seeded
+          ? <DocumentTotals money={docMoney} markupText={`${markupPct}%`} laborHours={laborHours} taxPct={taxPct} />
+          : <p className="text-white/40 text-sm" data-testid="quote-rates-waiting">
+              {defaultsState.failed ? 'Your shop settings did not load - totals cannot be shown. Reload the page.' : 'Loading your labor rate, markup and tax…'}
+            </p>}
       </div>
 
       {error && <p className="text-danger text-xs">{error}</p>}
 
       <div className="flex gap-2">
         <button
-          onClick={submit} disabled={saving}
+          onClick={submit} disabled={saving || !seeded}
           className="px-5 py-2 bg-orange hover:bg-orange-hover disabled:opacity-50 text-white font-condensed font-bold text-sm rounded-lg transition-colors"
         >
           {saving ? 'Creating…' : 'Create Quote'}

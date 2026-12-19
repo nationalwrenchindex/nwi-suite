@@ -2365,7 +2365,9 @@ export default function QuotesTab({ initialQuoteId, isDetailer = false, workOrde
   // The shop's pricing defaults, for a from-scratch quote, through lib/document-defaults -
   // the one place every LD surface reads them. An unset rate reads 0, never an invented
   // 125 / 20 / 8.5 (this block used to fall back to those).
-  const { defaults: docDefaults } = useDocumentDefaults()
+  // `loaded` goes through: until it is true these are zeroes, not the shop's rates
+  // (lib/document-rate-seed - NewQuoteForm seeds from them only once they arrive).
+  const { defaults: docDefaults, loaded: defaultsLoaded, failed: defaultsFailed } = useDocumentDefaults()
   const quoteDefaults = {
     labor_rate: docDefaults.laborRate, markup_percent: docDefaults.markupPct, tax_percent: docDefaults.taxPct,
   }
@@ -2447,6 +2449,7 @@ export default function QuotesTab({ initialQuoteId, isDetailer = false, workOrde
           key={seed?.jobId ?? 'blank'}
           seed={seed}
           defaults={quoteDefaults}
+          defaultsState={{ loaded: defaultsLoaded, failed: defaultsFailed }}
           onCancel={() => { setShowForm(false); setSeed(undefined) }}
           onCreated={(q: { id: string; quote_number: string }) => {
             setShowForm(false)

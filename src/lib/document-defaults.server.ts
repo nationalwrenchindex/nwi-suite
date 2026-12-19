@@ -14,6 +14,18 @@ import { LD_SERVICE_CALL_SELECT } from '@/lib/service-call'
 const BASE = 'default_labor_rate, default_parts_markup_percent, default_tax_percent'
 
 export async function loadDocumentDefaults(supabase: SupabaseClient, userId: string): Promise<DocumentDefaults> {
+  return (await loadDocumentDefaultsState(supabase, userId)).defaults
+}
+
+/**
+ * The defaults AND whether the rate read itself failed (Dec 19, 2026). A failed read
+ * yields zeroes from documentDefaultsFrom - which must never be seeded into a new
+ * document as if the shop billed nothing (lib/document-rate-seed). LD work order pages
+ * pass `failed` to WorkOrderForm, which then refuses to seed "Single job".
+ */
+export async function loadDocumentDefaultsState(
+  supabase: SupabaseClient, userId: string,
+): Promise<{ defaults: DocumentDefaults; failed: boolean }> {
   const read = async (cols: string) => {
     const { data, error } = await supabase.from('profiles').select(cols).eq('id', userId).maybeSingle()
     return error ? null : (data as Record<string, unknown> | null)
@@ -23,5 +35,8 @@ export async function loadDocumentDefaults(supabase: SupabaseClient, userId: str
   ])
   // Pre-140 there are no split columns: the legacy single rate, labour taxed.
   const taxRow = tax ?? (await read('default_tax_percent'))
-  return documentDefaultsFrom({ ...(base ?? {}), ...(taxRow ?? {}), ...(extras ?? {}), ...(call ?? {}) })
+  return {
+    defaults: documentDefaultsFrom({ ...(base ?? {}), ...(taxRow ?? {}), ...(extras ?? {}), ...(call ?? {}) }),
+    failed:   base === null,
+  }
 }
