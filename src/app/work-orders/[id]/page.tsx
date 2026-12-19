@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import AppNav from '@/components/layout/AppNav'
 import WorkOrderForm from '@/components/work-orders/WorkOrderForm'
-import { loadDocumentDefaults } from '@/lib/document-defaults.server'
+import { loadDocumentDefaultsState } from '@/lib/document-defaults.server'
 import { WORK_ORDER_SELECT } from '@/app/api/work-orders/list'
 import { STATUS_META, unitLabelFor, type WorkOrder, type WorkOrderPhoto } from '@/types/work-orders'
 import SegmentList from '@/components/shared/SegmentList'
@@ -34,7 +34,7 @@ export default async function WorkOrderDetailPage({
 
   if (!profile?.business_name) redirect('/onboarding')
   if (profile.work_orders_enabled !== true) redirect('/dashboard')
-  const docDefaults = await loadDocumentDefaults(supabase, user.id)
+  const { defaults: docDefaults, failed: defaultsFailed } = await loadDocumentDefaultsState(supabase, user.id)
 
   const [{ data }, { data: photoRows }] = await Promise.all([
     supabase
@@ -144,6 +144,7 @@ export default async function WorkOrderDetailPage({
           workOrder={wo}
           photos={photos}
           ownsPricing={parentPriced}
+          defaultsFailed={defaultsFailed}
           defaults={{
             // lib/document-defaults: the one read every LD surface makes. An unset
             // rate is 0, never an invented 125 / 20 / 8.5.

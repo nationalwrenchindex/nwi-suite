@@ -44,6 +44,7 @@ import TaxExemptionField, {
 export default function WorkOrderForm({
   workOrder,
   defaults,
+  defaultsFailed = false,
   photos = [],
   ownsPricing = true,
   seed,
@@ -52,6 +53,9 @@ export default function WorkOrderForm({
   seed?: { customerId: string | null; vehicleId: string | null; jobDescription: string; originLabel: string }
   workOrder?: WorkOrder
   defaults:   { labor_rate: number; markup_percent: number; tax_percent: number }
+  /** The page's read of those defaults failed: they are zeroes, not the shop's rates.
+   *  "Single job" then refuses to seed them (lib/document-rate-seed). */
+  defaultsFailed?: boolean
   photos?:    PhotoWithUrl[]
   /** False when SEGMENTS price this work order. The form then stops rendering and
    *  stops WRITING the parent money columns — writing them would put parent line
@@ -173,6 +177,14 @@ export default function WorkOrderForm({
     setMode(next)
     setErr(null)
     if (next === 'single') {
+      // The defaults are read on the SERVER before this page renders, so there is no
+      // client fetch to race. A FAILED read is the gap: its zeroes must not be seeded
+      // as the shop's rates. Refuse, and say why.
+      if (defaultsFailed) {
+        setMode(null)
+        setErr('Your labor rate, markup and tax did not load, so this work order cannot be priced yet. Reload the page and try again.')
+        return
+      }
       setLaborRate(defaults.labor_rate)
       setMarkupPct(defaults.markup_percent)
       setTaxPct(defaults.tax_percent)
@@ -450,6 +462,11 @@ export default function WorkOrderForm({
               </p>
             </button>
           </div>
+          {defaultsFailed && (
+            <p className="text-amber-400 text-xs" data-testid="wo-defaults-failed">
+              Your labor rate, markup and tax did not load. Single job needs them - reload the page.
+            </p>
+          )}
           {mode === 'segments' && (
             <p className="text-white/40 text-xs">
               No parts or labor go on the work order itself. Save it, then add segment 1

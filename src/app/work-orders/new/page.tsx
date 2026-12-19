@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import AppNav from '@/components/layout/AppNav'
 import WorkOrderForm from '@/components/work-orders/WorkOrderForm'
-import { loadDocumentDefaults } from '@/lib/document-defaults.server'
+import { loadDocumentDefaultsState } from '@/lib/document-defaults.server'
 import { bookingCarryText, bookingOriginLabel, readBookingCarry } from '@/lib/booking-carry'
 
 export const metadata = { title: 'New Work Order — National Wrench Index Suite™' }
@@ -25,7 +25,7 @@ export default async function NewWorkOrderPage({ searchParams }: { searchParams:
 
   if (!profile?.business_name) redirect('/onboarding')
   if (profile.work_orders_enabled !== true) redirect('/dashboard')
-  const docDefaults = await loadDocumentDefaults(supabase, user.id)
+  const { defaults: docDefaults, failed: defaultsFailed } = await loadDocumentDefaultsState(supabase, user.id)
   // Opened from a booking (scheduler): customer, vehicle and the booking's description
   // start the form. Only the shop's own job is read; any other id opens a blank form.
   const { fromJob } = await searchParams
@@ -59,6 +59,7 @@ export default async function NewWorkOrderPage({ searchParams }: { searchParams:
             customerId: carry.customerId, vehicleId: carry.vehicleId,
             jobDescription: bookingCarryText(carry), originLabel: bookingOriginLabel(carry),
           } : undefined}
+          defaultsFailed={defaultsFailed}
           defaults={{
             // lib/document-defaults: the one read every LD surface makes. An unset
             // rate is 0, never an invented 125 / 20 / 8.5.
