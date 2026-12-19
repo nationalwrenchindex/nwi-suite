@@ -6,6 +6,7 @@ import { matchUnitBySerialAndModel, UNIT_SERIAL_MISMATCH_NOTICE } from '@/lib/hd
 import { readHandoffCustomer } from '@/lib/hd/qw-handoff'
 import { shopHdLaborRate } from '@/lib/hd/use-fee-settings'
 import { textTone, tint, ON_FILL } from '@/lib/hd/text-tone'
+import { applyAccountPick, applyTypedName, sortAccounts, unitsForAccount, type PickAccount } from '@/lib/hd/booking-picker'
 
 const HD_ORANGE = '#E85D24'
 const HD_BLUE   = '#1A6BAF'
@@ -129,6 +130,27 @@ export default function HDCalendarClient() {
   // The shop's units, loaded when the booking form opens. Paged, because the list API
   // pages; a shop has tens of units, so this is one or two requests.
   const [units, setUnits] = useState<PickUnit[]>([])
+  // The shop's customers (fleet accounts), for the customer picker - paged the same way.
+  const [accounts, setAccounts] = useState<PickAccount[]>([])
+  // Picking a customer narrows the unit list to theirs; this shows every unit again.
+  const [showAllUnits, setShowAllUnits] = useState(false)
+  async function loadAccounts() {
+    try {
+      const all: PickAccount[] = []
+      for (let offset = 0; offset < 5000; offset += 200) {
+        const res = await fetch(`/api/hd/fleet-accounts?limit=200&offset=${offset}`)
+        if (!res.ok) break
+        const json = await res.json() as { fleet_accounts?: PickAccount[]; count?: number }
+        all.push(...(json.fleet_accounts ?? []).map(a => ({ id: a.id, fleet_name: a.fleet_name })))
+        if (!json.fleet_accounts?.length || all.length >= (json.count ?? 0)) break
+      }
+      setAccounts(sortAccounts(all))
+    } catch { /* the picker is a convenience; a typed name still books the job */ }
+  }
+  function pickAccount(id: string) {
+    setBookingForm(f => applyAccountPick(f, accounts.find(a => a.id === id) ?? null, units))
+    setShowAllUnits(false)
+  }
   async function loadUnits() {
     try {
       const all: PickUnit[] = []
@@ -148,13 +170,15 @@ export default function HDCalendarClient() {
     setBookingForm(f => u ? {
       ...f,
       unit_id:           u.id,
-      fleet_account_id:  u.fleet_account_id ?? '',
+      // Picking a unit selects its customer (lib/hd/booking-picker). A unit on no
+      // account keeps the customer already picked.
+      fleet_account_id:  u.fleet_account_id ?? f.fleet_account_id,
       unit_number:       u.unit_number ?? '',
       unit_manufacturer: u.manufacturer ?? '',
       unit_model:        u.model ?? '',
       unit_serial:       u.serial_number ?? '',
       customer_name:     f.customer_name || u.fleet_account?.fleet_name || '',
-    } : { ...f, unit_id: '', fleet_account_id: '' })
+    } : { ...f, unit_id: '' })
   }
 
   function openBooking(date: string) {
@@ -164,6 +188,8 @@ export default function HDCalendarClient() {
     setHandoffLabor(null)
     setHandoffReadings({})
     void loadUnits()
+    void loadAccounts()
+    setShowAllUnits(false)
     setBookingDate(date || todayStr())
     setBookingError('')
     setBooking(true)
@@ -595,10 +621,20 @@ export default function HDCalendarClient() {
                 <p className="text-sm px-3 py-2 rounded-lg" style={{ background: 'rgba(239,68,68,0.12)', color: 'var(--hd-negative)', border: '1px solid rgba(239,68,68,0.3)' }}>{bookingError}</p>
               )}
 
+              {/* One of the shop's customers (lib/hd/booking-picker): sets fleet_account_id
+                  and narrows the unit list. Typing a name by hand still works. */}
+              <label className="flex flex-col gap-1">
+                <span className="text-xs uppercase tracking-widest" style={{ color: 'var(--hd-text-faint)' }}>Customer</span>
+                <select value={bookingForm.fleet_account_id} onChange={e => pickAccount(e.target.value)} data-testid="booking-customer-picker" className="px-3 py-2.5 rounded-lg text-sm text-white" style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)' }}>
+                  <option value="">Not one of my customers / type it below</option>
+                  {accounts.map(a => <option key={a.id} value={a.id}>{a.fleet_name || '(no name)'}</option>)}
+                </select>
+              </label>
+
               <div className="grid grid-cols-2 gap-3">
                 <label className="flex flex-col gap-1">
                   <span className="text-xs uppercase tracking-widest" style={{ color: 'var(--hd-text-faint)' }}>Customer Name *</span>
-                  <input value={bookingForm.customer_name} onChange={e => setBookingForm(f => ({ ...f, customer_name: e.target.value }))} placeholder="Fleet or customer" className="px-3 py-2.5 rounded-lg text-sm text-white placeholder-white/20" style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)' }} />
+                  <input value={bookingForm.customer_name} onChange={e => setBookingForm(f => applyTypedName(f, e.target.value))} placeholder="Fleet or customer" className="px-3 py-2.5 rounded-lg text-sm text-white placeholder-white/20" style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)' }} />
                 </label>
                 <label className="flex flex-col gap-1">
                   <span className="text-xs uppercase tracking-widest" style={{ color: 'var(--hd-text-faint)' }}>Phone</span>
@@ -610,10 +646,17 @@ export default function HDCalendarClient() {
                   fields by hand still works; a typed serial that matches exactly one
                   unit links on save. */}
               <label className="flex flex-col gap-1">
-                <span className="text-xs uppercase tracking-widest" style={{ color: 'var(--hd-text-faint)' }}>Unit</span>
-                <select value={bookingForm.unit_id} onChange={e => pickUnit(e.target.value)} className="px-3 py-2.5 rounded-lg text-sm text-white" style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)' }}>
+                <span className="text-xs uppercase tracking-widest flex items-center gap-2" style={{ color: 'var(--hd-text-faint)' }}>
+                  Unit
+                  {bookingForm.fleet_account_id && (
+                    <button type="button" data-testid="booking-units-all" onClick={() => setShowAllUnits(v => !v)} className="normal-case tracking-normal underline" style={{ color: 'var(--hd-info)' }}>
+                      {showAllUnits ? "Only this customer's units" : 'Show all units'}
+                    </button>
+                  )}
+                </span>
+                <select value={bookingForm.unit_id} onChange={e => pickUnit(e.target.value)} data-testid="booking-unit-picker" className="px-3 py-2.5 rounded-lg text-sm text-white" style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)' }}>
                   <option value="">Not one of my units / type it below</option>
-                  {units.map(u => (
+                  {unitsForAccount(units, bookingForm.fleet_account_id, showAllUnits).map(u => (
                     <option key={u.id} value={u.id}>
                       {[u.unit_number, [u.manufacturer, u.model].filter(Boolean).join(' '), u.serial_number, u.fleet_account?.fleet_name].filter(Boolean).join(' - ')}
                     </option>
@@ -632,7 +675,7 @@ export default function HDCalendarClient() {
                 </label>
                 <label className="flex flex-col gap-1">
                   <span className="text-xs uppercase tracking-widest" style={{ color: 'var(--hd-text-faint)' }}>Serial</span>
-                  <input value={bookingForm.unit_serial} onChange={e => setBookingForm(f => ({ ...f, unit_serial: e.target.value, unit_id: '', fleet_account_id: '' }))} placeholder="Serial #" className="px-3 py-2.5 rounded-lg text-sm text-white placeholder-white/20" style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)' }} />
+                  <input value={bookingForm.unit_serial} onChange={e => setBookingForm(f => ({ ...f, unit_serial: e.target.value, unit_id: '' }))} placeholder="Serial #" className="px-3 py-2.5 rounded-lg text-sm text-white placeholder-white/20" style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)' }} />
                 </label>
               </div>
 
