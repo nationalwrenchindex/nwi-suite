@@ -19,7 +19,8 @@ import { flushPending, registerPending, LINES_DIRTY_EVENT, LINES_SAVED_EVENT } f
 import LaborLineModal, { type LaborLinePick } from '@/components/hd/LaborLineModal'
 import { laborCategories } from '@/lib/hd/labor-line-build'
 import { sameOperationName } from '@/lib/hd/labor-cards'
-import ProcedureComment, { WorkPerformedBox } from '@/components/hd/ProcedureComment'
+import { WorkPerformedBox } from '@/components/hd/ProcedureComment'
+import { laborFirst, moveTarget, prefillWriteUps } from '@/lib/hd/job-write-up'
 import { recentQwFix, savedQwFix } from '@/lib/hd/procedures'
 import type { DiagnosticSnapshot } from '@/lib/hd/diagnostic-snapshots'
 
@@ -207,11 +208,21 @@ export default function WorkOrderLineItems({
         const json = await res.json() as { line_items: WorkOrderLine[]; jobs?: WorkOrderJob[]; has_jobs?: boolean; has_197?: boolean }
         if (cancelled) return
         const loadedJobs = toDraftJobs(json.jobs)
-        setJobs(loadedJobs)
+        const loadedLines = toDrafts(json.line_items ?? [], json.jobs)
+        // ONE WRITE-UP PER JOB (lib/hd/job-write-up). The card no longer shows a comment
+        // box per line, so a job whose write-up is empty opens with its lines' detail in
+        // it. Pre-filled, not saved: the card is marked unsaved (when it can be edited) so
+        // the tech sees it and keeps it with Save. line_items.detail is never touched.
+        const pre = json.has_jobs && json.has_197 ? prefillWriteUps(loadedJobs, loadedLines) : { jobs: loadedJobs, filled: [] as number[] }
+        setJobs(pre.jobs)
         setHasJobs(!!json.has_jobs)
         setHas197(!!json.has_197)
         setCatalogJob(loadedJobs[loadedJobs.length - 1].job_number)
-        setLines(toDrafts(json.line_items ?? [], json.jobs))
+        setLines(loadedLines)
+        if (pre.filled.length && canEdit) {
+          setDirty(true)
+          setNote(`Work performed on job ${pre.filled.join(', ')} was filled in from its line comments. Save to keep it.`)
+        }
       } catch {
         if (!cancelled) setError('Could not load line items.')
       } finally {
@@ -219,7 +230,7 @@ export default function WorkOrderLineItems({
       }
     })()
     return () => { cancelled = true }
-  }, [workOrderId])
+  }, [workOrderId, canEdit])
 
   // Same profile-backed markup the quote and invoice forms seed from, so one
   // subscriber gets one markup regardless of which form the part was entered on.
@@ -330,9 +341,9 @@ export default function WorkOrderLineItems({
     setLines(ls => {
       const from = ls.findIndex(l => l.key === key)
       if (from < 0) return ls
-      let to = from + delta
-      while (to >= 0 && to < ls.length && ls[to].job_number !== ls[from].job_number) to += delta
-      if (to < 0 || to >= ls.length) return ls
+      // Among rows of the same job AND type, matching the labor-first display.
+      const to = moveTarget(ls, key, delta)
+      if (to < 0) return ls
       const next = [...ls]
       ;[next[from], next[to]] = [next[to], next[from]]
       return next
@@ -717,27 +728,20 @@ export default function WorkOrderLineItems({
                             tone="hd" label={`Job ${job.job_number} - work performed`} testId="wo-job-work-performed"
                             disabled={!canEdit} value={job.work_performed ?? ''}
                             onChange={v => updateJob(job.job_number, { work_performed: v })}
+                            fix={fixFor(job.job_number)?.fix ?? null} fixSource={fixFor(job.job_number)?.source ?? null}
                           />
                         </div>
                       </td>
                     </tr>
                   )] : []
-                  return [...header, ...empty, ...jobLines.flatMap((d, i) => {
+                  // Labor before parts (display only; lib/hd/job-write-up). No comment row
+                  // under a line: the job's WORK PERFORMED box below carries the write-up
+                  // and the one QuickWrench control.
+                  const shown = laborFirst(jobLines)
+                  return [...header, ...empty, ...shown.flatMap(d => {
                   const isPart = d.type === 'part'
-                  const fix = fixFor(job.job_number)
-                  const comment = has197 ? [(
-                    <tr key={`${d.key}-comment`}>
-                      <td colSpan={cols} className="px-3 pb-2">
-                        <div style={{ position: 'sticky', left: 0, boxSizing: 'border-box', ...(scrollW ? { width: scrollW - 24 } : {}) }}>
-                          <ProcedureComment
-                            tone="hd" testId="wo-line-comment" disabled={!canEdit}
-                            value={d.detail ?? ''} onChange={v => update(d.key, { detail: v })}
-                            fix={fix?.fix ?? null} fixSource={fix?.source ?? null}
-                          />
-                        </div>
-                      </td>
-                    </tr>
-                  )] : []
+                  const group = shown.filter(x => (x.type === 'labor') === (d.type === 'labor'))
+                  const gi = group.indexOf(d)
                   return [(
                     <tr key={d.key} style={{ borderTop: `1px solid ${BORDER}` }}>
                       <td className="px-3 py-2">
@@ -829,9 +833,9 @@ export default function WorkOrderLineItems({
                       {canEdit && (
                         <td className="px-3 py-2">
                           <div className="flex items-center gap-1">
-                            <button type="button" onClick={() => move(d.key, -1)} disabled={i === 0}
+                            <button type="button" onClick={() => move(d.key, -1)} disabled={gi === 0}
                               className="px-1.5 py-0.5 rounded text-xs disabled:opacity-25" style={{ color: 'var(--hd-text-muted)', border: `1px solid ${BORDER}` }} title="Move up">↑</button>
-                            <button type="button" onClick={() => move(d.key, 1)} disabled={i === jobLines.length - 1}
+                            <button type="button" onClick={() => move(d.key, 1)} disabled={gi === group.length - 1}
                               className="px-1.5 py-0.5 rounded text-xs disabled:opacity-25" style={{ color: 'var(--hd-text-muted)', border: `1px solid ${BORDER}` }} title="Move down">↓</button>
                             <button type="button" onClick={() => removeLine(d.key)}
                               className="px-1.5 py-0.5 rounded text-xs" style={{ color: 'var(--hd-negative)', border: '1px solid rgba(239,68,68,0.3)' }} title="Remove line">×</button>
@@ -839,7 +843,7 @@ export default function WorkOrderLineItems({
                         </td>
                       )}
                     </tr>
-                  ), ...comment]
+                  )]
                   }), ...work]
                 })}
               </tbody>
