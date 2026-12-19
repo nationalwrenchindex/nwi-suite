@@ -9,7 +9,7 @@ import { detectsHazard } from '@/lib/gemini/hazard'
 import { sendNewCacheAlert } from '@/lib/email-alerts'
 import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
 // Dec 19, 2026: torque only - the published figure or the service manual (Brock's wording).
-import { HD_TORQUE_RULE } from '@/lib/hd/torque-rule'
+import { HD_TORQUE_RULE, stripWheelTorqueRanges } from '@/lib/hd/torque-rule'
 import { cleanTypedJob } from '@/lib/hd/typed-job'
 import { typedJobDirective, typedJobSearchDirective, TYPED_JOB_FORMAT_NOTE } from '@/lib/hd/typed-job-prompts'
 import { type TKSeverity, type TKAlarmEntry, TK_ALARM_CODES, TK_DSR_ALARM_CODES, TK_DISCLAIMER, CARRIER_ALARM_CODES, CARRIER_PRETRIP_CODES } from '@/lib/hd/alarm-codes'
@@ -55,10 +55,12 @@ function categoriesToFetchForCodes(codes: string[]): string[] {
   return [...cats]
 }
 
-// Reefer/electrical web-search path (25s) + fallback (18s) fits under Vercel's
-// 60s cap. Truck engine diagnostics moved to /api/hd/truck-diagnostic, which
-// owns its own maxDuration independent of this route.
-export const maxDuration = 60
+// 300s, the same as /api/social/generate-images (Dec 19, 2026). At 60 a typed job
+// returned a 504 with no answer: the grounded search (up to 55s, GEMINI_TIMEOUT_MS),
+// then the formatting pass (up to another 55s), then possibly the 18s Haiku fallback,
+// do not fit in a minute when the formatter is slow. Truck engine diagnostics and
+// truck/trailer typed jobs run in /api/hd/truck-diagnostic, which owns its own limit.
+export const maxDuration = 300
 
 const CARRIER_DISCLAIMER = "Alarm code definitions sourced from publicly available Carrier Transicold operator reference information. Not all codes apply to all unit models. Always verify against official Carrier documentation and consult your company for final decisions."
 
@@ -1236,7 +1238,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'That job could not be answered right now. Try again.' }, { status: 502 })
     }
     return NextResponse.json({
-      analysis:      filterCrossReferences(jobText).text,
+      analysis:      stripWheelTorqueRanges(filterCrossReferences(jobText).text),
       job:           typedJob,
       equipment:     'reefer',
       tk_sources:    [],
@@ -1356,7 +1358,7 @@ export async function POST(req: NextRequest) {
         : alarmSources.length > 0 ? 'verified' : 'ai'
       return NextResponse.json({
         // The cross-reference rule, on a cached answer that may predate it.
-        analysis:      filterCrossReferences(cached.result_html).text,
+        analysis:      stripWheelTorqueRanges(filterCrossReferences(cached.result_html).text),
         tk_sources:    responseSources,
         alarm_pattern: alarmPattern,
         disclaimer,
@@ -1570,7 +1572,7 @@ If the code is confirmed correct and you cannot find information — contact you
 
   return NextResponse.json({
     // Manufacturer cross-references only - no reseller names or SKUs.
-    analysis:      filterCrossReferences(analysis).text,
+    analysis:      stripWheelTorqueRanges(filterCrossReferences(analysis).text),
     tk_sources:    responseSources,
     alarm_pattern: alarmPattern,
     disclaimer,

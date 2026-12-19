@@ -34,7 +34,7 @@ PARTS NEEDED:
 [List each part on its own line with OEM part number if available]
 
 SPECIAL TOOLS REQUIRED:
-[List any special tools, or state: Standard hand tools and digital multimeter only]
+[List the special tools the source content names. If it names none, state: Standard hand tools only]
 
 SAFETY WARNINGS:
 [Safety warnings — include specific voltages and whether unit must be running or off for each phase of diagnosis and repair]

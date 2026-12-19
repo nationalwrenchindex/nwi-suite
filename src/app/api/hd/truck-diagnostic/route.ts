@@ -13,14 +13,18 @@ import { formatDiagnostic } from '@/lib/gemini/formatter'
 import { detectsHazard } from '@/lib/gemini/hazard'
 import { sendNewCacheAlert } from '@/lib/email-alerts'
 import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
+import { stripWheelTorqueRanges } from '@/lib/hd/torque-rule'
 import { cleanTypedJob, type HdEquipment } from '@/lib/hd/typed-job'
 import { typedJobDirective, typedJobSearchDirective, truckRouteSystemPrompt, TYPED_JOB_FORMAT_NOTE } from '@/lib/hd/typed-job-prompts'
 
 // Dedicated truck-engine DTC route. Streams the answer back so the connection
 // stays alive while web search runs (a full search can take 10-30s) and the tech
 // sees text as it arrives, instead of buffering the whole response and risking
-// the Vercel function timeout. Capped at 60s (Vercel Pro).
-export const maxDuration = 60
+// the Vercel function timeout. 300s (Dec 19, 2026), the same as the reefer route:
+// the grounded search (up to 55s), the formatting pass (up to 55s) and the 45s Haiku
+// fallback can run past 60s on a typed job, and a stream cut at the limit leaves the
+// tech with nothing.
+export const maxDuration = 300
 export const dynamic = 'force-dynamic'
 
 // Pull the useful, inspectable bits out of an AI/SDK error so the exact
@@ -190,7 +194,7 @@ export async function POST(req: NextRequest) {
         } catch (e) {
           console.error('[hd/truck-diagnostic] cache hit increment failed', e)
         }
-        return new Response(cached.result_html, {
+        return new Response(stripWheelTorqueRanges(cached.result_html), {
           headers: {
             'Content-Type':      'text/plain; charset=utf-8',
             'Cache-Control':     'no-store, no-transform',
@@ -231,7 +235,7 @@ export async function POST(req: NextRequest) {
             })
             citations = cites
             // A typed job's parts: manufacturer cross-references only, never a reseller.
-            emit(typedJob ? filterCrossReferences(formatted.trim()).text : formatted.trim())
+            emit(stripWheelTorqueRanges(typedJob ? filterCrossReferences(formatted.trim()).text : formatted.trim()))
           }
         } catch (gemErr) {
           summarizeErr('gemini diagnostic', gemErr)
@@ -256,7 +260,7 @@ export async function POST(req: NextRequest) {
               .map(b => (b as Anthropic.TextBlock).text)
               .join('\n')
               .trim()
-            emit(typedJob ? filterCrossReferences(t).text : t)
+            emit(stripWheelTorqueRanges(typedJob ? filterCrossReferences(t).text : t))
           } catch (fallbackErr) {
             summarizeErr('haiku fallback', fallbackErr)
           }

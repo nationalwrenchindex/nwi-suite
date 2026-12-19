@@ -102,13 +102,14 @@ export function normaliseGuide(raw: unknown): TechGuide {
     })
     .filter((p): p is NonNullable<typeof p> => p !== null)
 
-  // TORQUE (Dec 14, 2026): an exact figure for this vehicle, or the service manual.
-  // A range or a "typical" figure the model writes anyway is replaced, never printed.
+  // TORQUE (Dec 14, revised Dec 19, 2026 - lib/hd/torque-rule): a published figure or
+  // range for this vehicle, or the service manual. A "typical" figure, or ANY range for a
+  // wheel fastener, that the model writes anyway is replaced, never printed.
   const torque = arr('torque', 'torque_specs')
     .map(t => {
       const q = (t ?? {}) as Record<string, unknown>
       const part = typeof q.part === 'string' ? q.part.trim() : ''
-      return part ? { part, spec: sanitizeTorqueSpec(String(q.spec ?? '')) } : null
+      return part ? { part, spec: sanitizeTorqueSpec(String(q.spec ?? ''), part) } : null
     })
     .filter((t): t is NonNullable<typeof t> => t !== null)
 

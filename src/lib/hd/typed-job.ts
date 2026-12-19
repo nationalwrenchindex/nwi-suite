@@ -149,3 +149,58 @@ export function hdQuoteUnit(row: Record<string, unknown>): AdjustmentUnit {
 export function hdQuoteVehicle(row: Record<string, unknown>) {
   return { year: txt(row.truck_year), make: txt(row.truck_make), model: txt(row.truck_model), engine: null, vin: txt(row.vin) }
 }
+
+// ── The answer as a diagnostic snapshot (safety on the work order) ───────────────────
+//
+// Dec 19, 2026. A trailer job showed the cage-the-spring-brake block in QuickWrench but
+// not on the work order the tech works from: the line carries only the procedure
+// (detail), and the work order's safety banner (components/hd/WorkOrderSafetyBanner)
+// reads saved QuickWrench results - migration 196's snapshots. So the typed job's whole
+// answer is saved as a snapshot on the quote it creates, through the same endpoint the
+// "Save to a quote" button uses (/api/hd/diagnostic-snapshots). Converting the quote
+// copies it onto the work order (carrySnapshotsToWorkOrder) and the banner renders its
+// safety blocks through the same safetyBlocksFor the QuickWrench page used. Nothing is
+// copied into a line, a comment or anything customer-facing.
+//
+// The snapshot table's tool is reefer | truck | electrical (196), so a TRAILER job is
+// saved under 'truck' - the route that answered it - and says "Trailer" in its symptom.
+
+export interface TypedJobSnapshot {
+  tool:         'reefer' | 'truck'
+  analysis:     string
+  manufacturer: string | null
+  model:        string | null
+  symptom:      string
+  /** Which hand-off line it belongs to: saved only while that line is still on the quote. */
+  line_id:      string
+}
+
+export function typedJobSnapshot(input: {
+  line_id: string; job: string; equipment: HdEquipment; answer: string; manufacturer?: string | null; model?: string | null
+}): TypedJobSnapshot {
+  const t = (v: string | null | undefined) => (v ?? '').trim() || null
+  return {
+    tool:         input.equipment === 'reefer' ? 'reefer' : 'truck',
+    analysis:     input.answer,
+    manufacturer: t(input.manufacturer),
+    model:        t(input.model),
+    symptom:      `${input.equipment === 'trailer' ? 'Trailer' : input.equipment === 'truck' ? 'Truck' : 'Reefer'} job: ${input.job}`.slice(0, 500),
+    line_id:      input.line_id,
+  }
+}
+
+/** The snapshots handed off with a quote, read back defensively (localStorage is untrusted). */
+export function readTypedJobSnapshots(v: unknown): TypedJobSnapshot[] {
+  if (!Array.isArray(v)) return []
+  return v.flatMap(x => {
+    const o = (x ?? {}) as Record<string, unknown>
+    if ((o.tool !== 'reefer' && o.tool !== 'truck') || typeof o.analysis !== 'string' || !o.analysis.trim()) return []
+    return [{
+      tool: o.tool, analysis: o.analysis,
+      manufacturer: typeof o.manufacturer === 'string' ? o.manufacturer : null,
+      model: typeof o.model === 'string' ? o.model : null,
+      symptom: typeof o.symptom === 'string' ? o.symptom : '',
+      line_id: typeof o.line_id === 'string' ? o.line_id : '',
+    }]
+  })
+}

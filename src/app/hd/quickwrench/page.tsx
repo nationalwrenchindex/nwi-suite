@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { use, useState, useEffect, useRef, useMemo } from 'react'
 import Link from 'next/link'
 import { useRouter, usePathname } from 'next/navigation'
 import QuickWrenchCustomer from '@/components/hd/QuickWrenchCustomer'
@@ -17,7 +17,7 @@ import { textTone, tint, ON_FILL } from '@/lib/hd/text-tone'
 import SaveDiagnosticToDocument, { type SnapshotMeta } from '@/components/hd/SaveDiagnosticToDocument'
 import type { SnapshotTool } from '@/lib/hd/diagnostic-snapshots'
 import { estimateLabel, parseDiagnosisLabor, tenthsMidpoint, type LaborEstimate as StatedLabor } from '@/lib/labor-estimate'
-import { typedJobLine, TYPED_JOB_MAX, type HdEquipment } from '@/lib/hd/typed-job'
+import { typedJobLine, typedJobSnapshot, TYPED_JOB_MAX, type HdEquipment } from '@/lib/hd/typed-job'
 import { parseAnalysis, safetyBlocksFor, stripLaborLines, type SafetyBlock } from '@/lib/hd/qw-analysis'
 import { FMI_CODES, FMI_MIN, FMI_MAX } from '@/lib/hd/fmi-codes'
 
@@ -754,7 +754,11 @@ function TypedJobsPanel({
   const [err, setErr]   = useState<string | null>(null)
   const mine = jobs.filter(j => j.equipment === equipment)
   const ready = mine.filter(j => j.status === 'done')
+  // One job at a time: while an answer is on its way, Add is disabled and the row shows
+  // a spinner and a skeleton - a typed job can take most of a minute.
+  const inFlight = mine.some(j => j.status === 'loading')
   const add = () => {
+    if (inFlight) return
     const t = text.replace(/\s+/g, ' ').trim()
     if (!t) { setErr('Type the job being performed first.'); return }
     if (blocked) { setErr(blocked); return }
@@ -782,9 +786,20 @@ function TypedJobsPanel({
             className="flex-1 rounded-lg px-3 py-2.5 text-sm"
             style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)', color: 'var(--hd-text)', minHeight: 44 }}
           />
-          <button type="button" onClick={add} className="px-4 rounded-lg text-sm font-semibold whitespace-nowrap"
-            style={{ background: HD_ORANGE, color: 'var(--hd-text)', minHeight: 44 }}>
-            Add job
+          <button type="button" onClick={add} disabled={inFlight} aria-disabled={inFlight}
+            className="px-4 rounded-lg text-sm font-semibold whitespace-nowrap"
+            data-testid={`hd-typed-job-add-${equipment}`}
+            title={inFlight ? 'Wait for the job being looked up to finish' : undefined}
+            style={{ background: HD_ORANGE, color: 'var(--hd-text)', minHeight: 44, opacity: inFlight ? 0.5 : 1, cursor: inFlight ? 'not-allowed' : 'pointer' }}>
+            {inFlight ? (
+              <span className="flex items-center gap-2">
+                <svg className="w-4 h-4 animate-spin flex-shrink-0" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                </svg>
+                Working
+              </span>
+            ) : 'Add job'}
           </button>
         </div>
         {(err || blocked) && <p className="text-xs mt-1.5" style={{ color: 'var(--hd-negative)' }}>{err ?? blocked}</p>}
@@ -801,11 +816,26 @@ function TypedJobsPanel({
               <p className="text-sm font-semibold" style={{ color: 'var(--hd-text)' }}>{j.job}</p>
               <button type="button" onClick={() => onRemove(j.id)} aria-label={`Remove ${j.job}`} className="text-lg leading-none" style={{ color: 'var(--hd-text-faint)' }}>×</button>
             </div>
-            {j.status === 'loading' && <p className="text-sm" style={{ color: 'var(--hd-text-faint)' }}>Getting the procedure and hours…</p>}
+            {j.status === 'loading' && (
+              <div role="status" aria-live="polite" data-testid="hd-typed-job-loading" className="space-y-2">
+                <p className="flex items-center gap-2 text-sm" style={{ color: 'var(--hd-text-muted)' }}>
+                  <svg className="w-4 h-4 animate-spin flex-shrink-0" fill="none" viewBox="0 0 24 24" aria-hidden="true" style={{ color: HD_ORANGE }}>
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                  </svg>
+                  Getting the procedure and hours - this can take up to a minute.
+                </p>
+                <div className="space-y-1.5 animate-pulse" aria-hidden="true">
+                  {['92%', '78%', '85%', '60%'].map((w, i) => (
+                    <div key={i} className="h-2.5 rounded" style={{ width: w, background: 'var(--hd-inner)' }} />
+                  ))}
+                </div>
+              </div>
+            )}
             {j.status === 'error' && (
               <div className="flex items-center justify-between gap-3">
                 <p className="text-sm" style={{ color: 'var(--hd-negative)' }}>{j.error}</p>
-                <button type="button" onClick={() => onRetry(j.id)} className="text-xs underline" style={{ color: 'var(--hd-accent-text)' }}>Try again</button>
+                <button type="button" onClick={() => onRetry(j.id)} disabled={inFlight} className="text-xs underline" style={{ color: 'var(--hd-accent-text)', opacity: inFlight ? 0.5 : 1 }}>Try again</button>
               </div>
             )}
             {j.status === 'done' && (
@@ -1423,13 +1453,22 @@ function VisualReference({ buttons }: { buttons: VisualButton[] }) {
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
-export default function HDQuickWrenchPage() {
+const ALL_TABS: readonly ActiveTab[] = ['reefer', 'truck', 'electrical', 'procedures', 'parts', 'trailer', 'abs']
+
+export default function HDQuickWrenchPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
 
   const router = useRouter()
   const reeferSurface = isReeferSurfacePath(usePathname())
 
   // ── Tab ──
-  const [activeTab, setActiveTabRaw] = useState<ActiveTab>('reefer')
+  // ?tab=truck (or trailer, ...) opens that tab on first paint, server render included, so
+  // a link - and the smoke suite, which reads rendered HTML - can reach a tab other than
+  // Reefer. Anything else, or a tab /reefer does not carry, opens Reefer as before.
+  const sp = searchParams ? use(searchParams) : {}
+  const tabParam = typeof sp.tab === 'string' ? sp.tab : ''
+  const initialTab: ActiveTab = (ALL_TABS as readonly string[]).includes(tabParam)
+    && (!reeferSurface || REEFER_SURFACE_TABS.includes(tabParam as ActiveTab)) ? tabParam as ActiveTab : 'reefer'
+  const [activeTab, setActiveTabRaw] = useState<ActiveTab>(initialTab)
   // Every tab change goes through here, so on /reefer no path - a tab button or a
   // hand-off like "Open Trailer Systems" - can land on a tab Reefer does not carry.
   const setActiveTab = (t: ActiveTab) =>
@@ -2278,6 +2317,14 @@ export default function HDQuickWrenchPage() {
       }))
   }
 
+  /** This tab's answered typed jobs as diagnostic snapshots, so their safety warnings
+   *  reach the work order's banner (lib/hd/typed-job typedJobSnapshot). */
+  function typedSnapshots(equipment: HdEquipment, maker: string, unitModel: string) {
+    return typedJobs
+      .filter(j => j.equipment === equipment && j.status === 'done')
+      .map(j => typedJobSnapshot({ line_id: j.id, job: j.job, equipment, answer: j.analysis, manufacturer: maker, model: unitModel }))
+  }
+
   // The trailer's own hand-off: typed jobs only (Trailer ABS keeps its own). The unit
   // fields are the TRAILER's; there is no truck on this document.
   function pushTrailerTo(dest: WorkflowDest) {
@@ -2297,6 +2344,7 @@ export default function HDQuickWrenchPage() {
       service_type: 'Trailer Repair',
       ...diagFeeFields(dest, false),
       lineItems: typed,
+      typed_job_snapshots: typedSnapshots('trailer', trailerMake, trailerModel),
     }, dest)
   }
 
@@ -2343,6 +2391,7 @@ export default function HDQuickWrenchPage() {
       ...(engineHours.trim() ? { unit_hours: engineHours.trim() } : {}),
       ...(!engineHours.trim() && reeferLastKnown() != null ? { unit_hours_last_known: reeferLastKnown() } : {}),
       service_type:      hasDiag ? 'Reefer Diagnostic' : 'Reefer Repair',
+      typed_job_snapshots: typedSnapshots('reefer', manufacturer, model),
       ...diagFeeFields(dest, hasDiag),
       lineItems: [
         ...(analysis === null ? [] : [{
@@ -2398,6 +2447,7 @@ export default function HDQuickWrenchPage() {
       // unit fields are the ENGINE's.
       ...customerHandoff(qwCustomer, null, ''),
       service_type:      hasDiag ? 'Truck Engine Diagnostic' : 'Truck Repair',
+      typed_job_snapshots: typedSnapshots('truck', vehicleMake.trim() || truckBrand, vehicleModel.trim() || engineModel),
       ...diagFeeFields(dest, hasDiag),
       lineItems: [
         ...(truckAnalysis === null ? [] : [{
@@ -4269,7 +4319,8 @@ export default function HDQuickWrenchPage() {
         ══════════════════════════════════════════════════════════════════════ */}
         {activeTab === 'trailer' && (
           <div className="space-y-5">
-          <TrailerSystemsPanel initialQuery={trailerQuery} />
+          {/* The typed-job box FIRST (Dec 19, 2026): below the full reference library it
+              landed thousands of pixels under the fold. */}
           <TypedJobsPanel
             equipment="trailer"
             context={['TRAILER', [trailerYear, trailerMake, trailerModel].map(v => v.trim()).filter(Boolean).join(' '), trailerVin.trim() ? `VIN ${trailerVin.trim().toUpperCase()}` : ''].filter(Boolean).join(', ')}
@@ -4293,6 +4344,7 @@ export default function HDQuickWrenchPage() {
                   className="rounded-lg px-3 py-2 text-sm" style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)', color: 'var(--hd-text)' }} />
             </div>
           </TypedJobsPanel>
+          <TrailerSystemsPanel initialQuery={trailerQuery} />
           </div>
         )}
 
