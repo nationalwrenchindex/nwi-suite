@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server'
+import { recordHdQuoteAdjustments } from '@/lib/hd/quote-adjustments'
 import { createClient } from '@/lib/supabase/server'
 import { checkHDAccess, reeferStandaloneCan } from '@/lib/hd-access'
 
@@ -169,7 +170,9 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       console.error('[hd/quotes PUT] could not issue public_token:', err instanceof Error ? err.message : String(err))
     }
   }
-  return NextResponse.json({ quote, unit_link_notice: linkNotice })
+  // Every AI labor figure the shop overrode on this save, once per line (lib/hd/quote-adjustments).
+  const laborAdjustments = await recordHdQuoteAdjustments(supabase, user.id, quote)
+  return NextResponse.json({ quote, unit_link_notice: linkNotice, labor_adjustments: laborAdjustments })
 }
 
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

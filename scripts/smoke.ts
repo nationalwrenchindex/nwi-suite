@@ -63,8 +63,10 @@ import { modelMatches } from '../src/lib/parts/search'
 import { unitModelMatches } from '../src/lib/parts/narrow'
 import { FULLBAY_COLUMNS, parseCSV, preflightColumns } from '../src/lib/hd/import-columns'
 import { deliverHDDocument } from '../src/lib/hd/deliver-document'
-import { parseLaborEstimate, estimateLabel } from '../src/lib/labor-estimate'
+import { parseLaborEstimate, estimateLabel, parseDiagnosisLabor } from '../src/lib/labor-estimate'
+import { parseAnalysis, safetyBlocksFor } from '../src/lib/hd/qw-analysis'
 import { normaliseGuide } from '../src/lib/tech-guide'
+import { typedJobLine } from '../src/lib/hd/typed-job'
 import { customerExemption } from '../src/lib/tax-exemption'
 import { draftFromExemption, exemptionFromDraft } from '../src/components/shared/TaxExemptionField'
 import { counterStockLines, wrongCountLabel, shownAvailable } from '../src/lib/parts/stock-display'
@@ -7139,6 +7141,7 @@ async function main(): Promise<void> {
     await flowImportPreflight()
     await flowPc()
     await flowLj()
+    await flowHt()
   } finally {
     await cleanup()
   }
@@ -7427,6 +7430,103 @@ main()
 //   * an exemption with no certificate is refused.
 // The typed-job box and the exemption box live on client-side tabs the suite cannot
 // render without a browser; that is said here, not hidden. The route is what they send to.
+
+// ─── Ht: HD typed jobs (lib/hd/typed-job) ──────────────────────────────────────
+// A job typed in plain words becomes a quote line: answered LIVE by the reefer route
+// under its own system prompt (and a trailer job by the truck route with the trailer
+// addendum), turned into a line by the page's own builder, saved as an HD quote with the
+// shop's hours over the AI's. The override is detected and - for 4a8c046f - NOT recorded.
+// Migration 201's unit columns must exist. Only the reefer tab is server-rendered, so the
+// truck and trailer boxes are not asserted here (manual Preview check).
+async function flowHt(): Promise<void> {
+  const F = 'Ht HD typed job'
+  const DEMO = '4a8c046f-7db3-42bb-8422-fd47efb7678c'
+
+  // 1. The screen: the typed-job box on the reefer tab, and the Symptom/Question box still there.
+  const qw = await page('/hd/quickwrench')
+  record(F, 'HD QuickWrench renders the reefer typed-job box beside the Symptom / Question box',
+    !!qw && qw.html.includes('data-testid="hd-typed-job-reefer"') && qw.html.includes('id="hd-typed-job-input-reefer"')
+      && qw.text.includes('Type the job being performed') && qw.text.includes('Symptom / Question'),
+    qw ? (qw.html.includes('hd-typed-job-reefer') ? 'rendered' : 'no typed-job box') : 'did not load')
+
+  // 2. A reefer typed job, answered live through the reefer route.
+  const job = 'Replace condenser fan motor'
+  const rr = await api('POST', '/api/hd/quickwrench', { mode: 'reefer', job, manufacturer: 'Thermo King', model: 'Precedent S-600', unitType: 'trailer' })
+  const answer = typeof rr.json.analysis === 'string' ? rr.json.analysis : ''
+  if (!record(F, 'the reefer route answers a typed job', rr.status === 200 && answer.trim().length > 0 && rr.json.equipment === 'reefer',
+    `-> ${rr.status} ${String(rr.json.error ?? '')} ${answer.length} chars`)) return
+  const est = parseDiagnosisLabor(answer).mobile
+  if (!record(F, 'its answer states hours as a range the line can start from', !!est && est.high >= est.low && est.suggested > 0,
+    est ? estimateLabel(est) : `no labelled labor line in: ${answer.slice(-200).replace(/\s+/g, ' ')}`)) return
+  record(F, 'its answer has the usual sections (COMMON FIX, SAFETY WARNINGS)', parseAnalysis(answer).some(s => s.key === 'COMMON FIX') && /SAFETY WARNINGS/.test(answer))
+  record(F, 'its answer carries no dollar figure', !/\$\s?\d/.test(answer), (answer.match(/\$\s?\d[\d,.]*/g) ?? []).join(' '))
+
+  // 3. A trailer typed job, through the truck route with the trailer addendum.
+  try {
+    const tr = await fetch(`${BASE}/api/hd/truck-diagnostic`, {
+      method: 'POST', headers: { cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job: 'Replace spring brake chamber, axle 2 curb side', equipment: 'trailer', trailerMake: 'Utility', trailerModel: '3000R' }),
+    })
+    const tText = await tr.text()
+    record(F, 'the truck route answers a trailer typed job (no engine, no code needed)', tr.ok && tText.trim().length > 0, `-> ${tr.status} ${tText.slice(0, 120)}`)
+    const blocks = safetyBlocksFor(tText)
+    record(F, 'the trailer answer renders a safety block that says to cage the spring brake',
+      blocks.length > 0 && /cag(e|ing)/i.test(blocks.map(b => b.text).join(' ')),
+      `${blocks.length} block(s); ${/cag(e|ing)/i.test(tText) ? 'caging is in the answer' : 'caging is NOT in the answer'}`)
+  } catch (e) {
+    record(F, 'the truck route answers a trailer typed job', false, e instanceof Error ? e.message : String(e))
+  }
+
+  // 4. The line the page builds, the shop's hours over the AI's, saved as an HD quote.
+  const billed = r2(est!.suggested + 0.5)
+  const line = typedJobLine({ id: crypto.randomUUID(), job: `${MARK} ${job}`, equipment: 'reefer', answer, hours: billed })
+  const body = {
+    customer_name: `${MARK} typed job`, unit_manufacturer: 'Thermo King', unit_model: 'Precedent S-600', unit_serial: `${MARK}-HT`,
+    unit_number: 'HT-1', complaint: `${MARK} - typed job`, status: 'draft', line_items: [line],
+    labor_rate: 100, subtotal_labor: r2(billed * 100), subtotal_parts: 0, tax_rate: 0, tax_amount: 0, total: r2(billed * 100),
+  }
+  const q = await api('POST', '/api/hd/quotes', body)
+  await adoptSmokeCustomer(q.json.customer_id)
+  const qid = String((q.json.quote as Record<string, unknown> | undefined)?.id ?? '')
+  if (qid) created.hdQuotes.add(qid)
+  if (!record(F, 'an HD quote with the typed line saves', q.status === 201 && !!qid, `-> ${q.status} ${String(q.json.error ?? '')}`)) return
+  const stored = ((await rest<Record<string, unknown>>(`hd_quotes?id=eq.${qid}&select=line_items`))[0]?.line_items ?? []) as Array<Record<string, unknown>>
+  const sl = stored[0] ?? {}
+  const sle = sl.labor_estimate as Record<string, unknown> | undefined
+  record(F, 'the stored line bills the shop\'s hours and keeps the AI range, the machine and the procedure',
+    Number(sl.mobile_hours) === billed && Number(sle?.suggested) === est!.suggested && sl.equipment_type === 'reefer' && typeof sl.detail === 'string' && sl.detail.length > 0,
+    `billed ${sl.mobile_hours}, AI ${sle?.suggested}, ${sl.equipment_type}, detail ${typeof sl.detail === 'string' ? sl.detail.length : 0} chars`)
+
+  // 5. The override: detected, never recorded for the smoke/test account.
+  const check = (la: unknown, when: string) => {
+    const a = la as Record<string, unknown> | null | undefined
+    if (OWNER === DEMO) {
+      record(F, `${when}: the override is detected and NOT recorded for 4a8c046f, saying why`,
+        !!a && Number(a.overrides) === 1 && Number(a.recorded) === 0 && a.skipped === 'excluded account', JSON.stringify(a ?? null))
+    } else {
+      record(F, `${when}: the override is recorded once`, !!a && Number(a.overrides) >= 1, JSON.stringify(a ?? null))
+    }
+  }
+  check(q.json.labor_adjustments, 'on create')
+  const put = await api('PUT', `/api/hd/quotes/${qid}`, body)
+  record(F, 'the quote saves again', put.status === 200, `-> ${put.status} ${String(put.json.error ?? '')}`)
+  check(put.json.labor_adjustments, 'on edit')
+  try {
+    const rows = await rest<{ id: string }>(`labor_adjustments?select=id&document_id=eq.${qid}`)
+    for (const r of rows) created.laborAdjustments.add(r.id)
+    if (OWNER === DEMO) record(F, 'no labor_adjustments row exists for the smoke quote', rows.length === 0, `${rows.length} row(s)`)
+    else record(F, 'exactly one labor_adjustments row for the line, across two saves', rows.length === 1, `${rows.length} row(s)`)
+  } catch (e) {
+    record(F, 'labor_adjustments can be read', false, e instanceof Error ? e.message : String(e))
+  }
+
+  // 6. Migration 201: the unit columns exist.
+  const cols = await fetch(`${SUPA}/rest/v1/labor_adjustments?select=equipment_type,unit_number,serial_number,unit_id,unit_manufacturer,unit_model&limit=1`, { headers: SVC_H })
+  const cj = await cols.json().catch(() => ({})) as unknown
+  record(F, 'labor_adjustments has the unit columns (migration 201)', cols.ok && Array.isArray(cj),
+    cols.ok ? 'present' : `migration 201 not applied: ${String((cj as Record<string, unknown>)?.message ?? cols.status)}`)
+}
+
 
 async function flowLj(): Promise<void> {
   const F = 'Lj LD typed job'

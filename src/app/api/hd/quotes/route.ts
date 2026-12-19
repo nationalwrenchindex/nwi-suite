@@ -1,4 +1,5 @@
 import { withoutMissing197 } from '@/lib/hd/procedures'
+import { recordHdQuoteAdjustments } from '@/lib/hd/quote-adjustments'
 import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { checkHDAccess, reeferStandaloneCan } from '@/lib/hd-access'
@@ -280,6 +281,10 @@ export async function POST(req: NextRequest) {
     await recordTermsSnapshot(supabase, 'hd_quotes', String(quote.id), user.id)
   }
 
+  // Every AI labor figure the shop overrode, with the unit (lib/hd/quote-adjustments).
+  // Never 4a8c046f. Never fails the save.
+  const laborAdjustments = await recordHdQuoteAdjustments(supabase, user.id, quote)
+
   // unit_link_notice: a customer or unit that could not be linked, said to the user.
-  return NextResponse.json({ quote, customer_id: linkedCustomerId, unit_link_notice: links.notices.join(' ') || null }, { status: 201 })
+  return NextResponse.json({ quote, customer_id: linkedCustomerId, unit_link_notice: links.notices.join(' ') || null, labor_adjustments: laborAdjustments }, { status: 201 })
 }

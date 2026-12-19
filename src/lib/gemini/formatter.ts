@@ -82,6 +82,8 @@ export interface FormatContext {
   engineModel?:  string
   spn?:          string
   fmi?:          string
+  /** HD typed job (lib/hd/typed-job): keep the repair procedure as steps and the labor lines. */
+  jobNote?:      string
 }
 
 export async function formatDiagnostic(rawGeminiText: string, context: FormatContext): Promise<string> {
@@ -103,7 +105,9 @@ export async function formatDiagnostic(rawGeminiText: string, context: FormatCon
     // which would drop the whole formatted diagnostic for unverified codes.
     const formatted = (await generateText(
       `${ctxLine ? ctxLine + '\n\n' : ''}Diagnostic content to format:\n\n${rawGeminiText}`,
-      FORMAT_INSTRUCTION,
+      // A typed job's note is ADDED after the instruction; the instruction (its
+      // voltage-preservation rules included) is unchanged.
+      context.jobNote ? `${FORMAT_INSTRUCTION}\n\n${context.jobNote}` : FORMAT_INSTRUCTION,
     )).trim()
     return formatted || rawGeminiText
   } catch (err) {
