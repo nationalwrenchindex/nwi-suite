@@ -3,7 +3,8 @@ import { createClient } from '@/lib/supabase/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { hasQuickWrenchAccess } from '@/lib/subscription'
 import { generateDiagnostic } from '@/lib/gemini/client'
-// Dec 14, 2026: exact torque for this vehicle or the service manual - every LD answer.
+// Dec 14, 2026, revised Dec 19 (lib/hd/torque-rule): the published torque figure or range for this
+// vehicle or the service manual - and a wheel fastener exact or the manual, never a range.
 import { LD_TORQUE_RULE, stripGenericTorque } from '@/lib/ld-torque-rule'
 
 // Gemini + JSON parsing can take >10s; 60s prevents Vercel's default timeout kill.
@@ -26,7 +27,7 @@ Return a JSON object with these exact fields:
 - common_causes: array of cause strings, vehicle-specific, ordered by field frequency
 - related_codes: array of related DTC code strings
 - diagnostic_order: array of diagnostic step strings with exact specs (voltages, resistances, sensor ranges)
-- repair_steps: array of step-by-step repair procedure strings in the order a tech would perform them (remove, replace, torque, install) with torque specs ONLY as the exact figure for THIS vehicle (see TORQUE SPECS below), per-step special tools, per-step safety notes, part numbers, and whether the engine must be cold/warm/off
+- repair_steps: array of step-by-step repair procedure strings in the order a tech would perform them (remove, replace, torque, install) with torque specs ONLY as the manufacturer's published figure or range for THIS vehicle - a wheel fastener exact only (see TORQUE SPECS below), per-step special tools, per-step safety notes, part numbers, and whether the engine must be cold/warm/off
 - suggested_repair: field-realistic repair recommendation
 - parts_needed: array of parts typically needed. REQUIRED — never empty. Format each as 'Part Name — OEM Part# XXXXX (Aftermarket: Brand XXXXX) Est. $XX-$XX'. If numbers vary by build, note 'verify part number with VIN at dealer'
 - special_tools: string listing tools needed or 'None beyond standard hand tools and multimeter'
@@ -98,7 +99,7 @@ function normalizeStructured(raw: unknown): DTCStructured {
     severity_description: asStr(o.severity_description),
     common_causes:        asStrArr(o.common_causes),
     related_codes:        asStrArr(o.related_codes),
-    // A torque RANGE never reaches the screen, cached answers included (lib/ld-torque-rule).
+    // A wheel-fastener torque RANGE never reaches the screen, cached answers included (lib/ld-torque-rule).
     diagnostic_order:     asStrArr(o.diagnostic_order).map(stripGenericTorque),
     repair_steps:         asStrArr(o.repair_steps).map(stripGenericTorque),
     suggested_repair:     stripGenericTorque(asStr(o.suggested_repair)),

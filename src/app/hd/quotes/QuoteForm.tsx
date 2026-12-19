@@ -39,6 +39,7 @@ import { ReadingBox } from '@/components/hd/WorkOrderUnitHours'
 import { lastKnownHours } from '@/lib/hd/unit-hours'
 import { readHandoffCustomer } from '@/lib/hd/qw-handoff'
 import { estimateLabel, readLaborEstimate, type LaborEstimate } from '@/lib/labor-estimate'
+import { readTypedJobSnapshots, type TypedJobSnapshot } from '@/lib/hd/typed-job'
 import { parseAnalysis, stripLaborLines } from '@/lib/hd/qw-analysis'
 import ProcedureComment, { WorkPerformedBox } from '@/components/hd/ProcedureComment'
 import { cleanProcedure, recentQwFix } from '@/lib/hd/procedures'
@@ -295,6 +296,11 @@ export default function QuoteForm({ initial = null, savedQwFix = null }: {
   const [travelHours,  setTravelHours]  = useState(editing ? Number(initial.travel_hours ?? 0) || 0 : 0)
   const [mileageMiles, setMileageMiles] = useState(editing ? Number(initial.mileage_miles ?? 0) || 0 : 0)
   const [toast, setToast]                 = useState('')
+  // QuickWrench typed jobs' whole answers, saved as diagnostic snapshots on the quote once
+  // it is created, so their safety warnings reach the work order's banner (lib/hd/typed-
+  // job typedJobSnapshot). Keyed to THIS form's line id; a line removed before saving
+  // takes its snapshot with it.
+  const typedSnapshots = useRef<Array<TypedJobSnapshot & { form_line_id: string }>>([])
   const [customerToast, setCustomerToast] = useState(false)
   const [laborModal, setLaborModal]       = useState(false)
   const [partsModal, setPartsModal]       = useState(false)
@@ -597,10 +603,15 @@ export default function QuoteForm({ initial = null, savedQwFix = null }: {
         labor_rate: rate,
       }))
       if (prefill.lineItems?.length) {
+        const sentSnaps = readTypedJobSnapshots((prefill as Record<string, unknown>).typed_job_snapshots)
+        const formSnaps: Array<TypedJobSnapshot & { form_line_id: string }> = []
         setLineItems(prefill.lineItems.map(li => {
           const estimate = readLaborEstimate(li.labor_estimate)
+          const formId = crypto.randomUUID()
+          const handoffId = (li as { id?: unknown }).id
+          for (const snap of sentSnaps) if (snap.line_id && snap.line_id === handoffId) formSnaps.push({ ...snap, form_line_id: formId })
           return {
-            id:                     crypto.randomUUID(),
+            id:                     formId,
             type:                   'labor' as const,
             description:            li.description,
             book_hours:             li.book_hours,
@@ -618,6 +629,7 @@ export default function QuoteForm({ initial = null, savedQwFix = null }: {
             ...(typeof li.detail === 'string' && li.detail.trim() ? { detail: li.detail.trim() } : {}),
           }
         }))
+        typedSnapshots.current = formSnaps
       }
     } catch {} })()
   }, [])
@@ -1304,6 +1316,22 @@ export default function QuoteForm({ initial = null, savedQwFix = null }: {
       }
       const res  = await fetch('/api/hd/quotes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const data = await res.json()
+      // Typed jobs' answers onto the new quote as snapshots (safety on the work order).
+      // Only for lines still on the quote; a failed save never blocks the quote.
+      if (data.quote?.id && typedSnapshots.current.length) {
+        const onQuote = new Set(lineItems.map(l => l.id))
+        const snaps = typedSnapshots.current.filter(s => onQuote.has(s.form_line_id))
+        typedSnapshots.current = []
+        for (const s of snaps) {
+          try {
+            const r = await fetch('/api/hd/diagnostic-snapshots', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ quote_id: data.quote.id, tool: s.tool, analysis: s.analysis, manufacturer: s.manufacturer, model: s.model, symptom: s.symptom }),
+            })
+            if (!r.ok) console.error('[QuoteForm] typed-job snapshot not saved:', r.status)
+          } catch (e) { console.error('[QuoteForm] typed-job snapshot not saved:', e) }
+        }
+      }
       // A customer or unit that could not be linked in Intel Hub (lib/hd/document-links), said.
       if (data.quote?.id && data.unit_link_notice) window.alert(String(data.unit_link_notice))
       if (data.quote?.id && sendAfterSave) {

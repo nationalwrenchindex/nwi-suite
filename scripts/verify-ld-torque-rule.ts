@@ -47,7 +47,7 @@ const sent = [
 check('the tech-guide prompt as sent has no torque range', findTorqueRanges(sent).length === 0, JSON.stringify(findTorqueRanges(sent)))
 check('no "typical" lug figure and no vehicle-class figure',
   !/typical range|passenger cars? \d|light trucks?\/suvs? \d|pickups? \d/i.test(sent))
-check('the tech-guide prompt carries the exact-or-manual rule', SYSTEM_PROMPT.includes(LD_TORQUE_RULE))
+check('the tech-guide prompt carries the published-or-manual rule with the wheel carve-out', SYSTEM_PROMPT.includes(LD_TORQUE_RULE))
 check('and says lug nut torque has no generic figure', /There is no generic lug nut torque/.test(SYSTEM_PROMPT))
 check('it asks for hours only - never a dollar figure', /HOURS ONLY - never a labor rate, a price, a cost or any dollar amount/.test(SYSTEM_PROMPT))
 check('and never a part number', /never invent one/.test(SYSTEM_PROMPT))
@@ -61,31 +61,40 @@ for (const rel of ['src/app/api/quickwrench/dtc/[code]/route.ts', 'src/app/api/q
   check(`${rel}: its answers are cleaned (repair_steps through stripGenericTorque)`, /repair_steps:\s+asStrArr\(o\.repair_steps\)\.map\(stripGenericTorque\)/.test(src))
 }
 
-// 4. What comes back.
-const cases: Array<[string, boolean]> = [
-  ['80-100 ft-lbs', true], ['80 to 100 ft. lbs', true], ['110–150 Nm', true], ['typically 100 ft-lbs', true],
-  ['approx. 90 ft-lbs', true], ['to spec', true], ['', true], ['~100 ft-lbs', true],
-  ['140 ft-lbs', false], ['204 Nm', false], ['18 ft-lbs + 90 degrees', false],
+// 4. What comes back. Dec 19, 2026 (lib/hd/torque-rule): a published range is a correct
+// answer EXCEPT for a wheel fastener. Corrected, not loosened: the Dec 14 assertions
+// expected every range replaced, which was the rule then; Brock changed the rule.
+const cases: Array<[string, string, boolean]> = [
+  ['80-100 ft-lbs', 'Lug nuts', true], ['80 to 100 ft. lbs', 'Wheel studs', true], ['110–150 Nm', 'Hub nut', true],
+  ['typically 100 ft-lbs', 'Caliper bolts', true], ['approx. 90 ft-lbs', 'Caliper bolts', true], ['to spec', 'Caliper bolts', true],
+  ['', 'Caliper bolts', true], ['~100 ft-lbs', 'Caliper bolts', true],
+  ['140 ft-lbs', 'Lug nuts', false], ['204 Nm', 'Axle nut', false], ['18 ft-lbs + 90 degrees', 'Head bolts', false],
+  ['18-22 ft-lbs', 'EGR valve mounting bolts', false], ['80-100 ft-lbs', 'Caliper bracket bolts', false],
 ]
-const wrong = cases.filter(([s, g]) => isGenericTorque(s) !== g)
-check('generic vs exact, 11 shapes', wrong.length === 0, JSON.stringify(wrong))
-check('a generic spec prints the service-manual instruction', sanitizeTorqueSpec('80-100 ft-lbs') === TORQUE_SERVICE_MANUAL)
-check('an exact spec prints as given', sanitizeTorqueSpec(' 150 ft-lbs ') === '150 ft-lbs')
+const wrong = cases.filter(([s, part, g]) => isGenericTorque(s, part) !== g)
+check('generic vs printable, 13 shapes (a wheel range is generic, another range is not)', wrong.length === 0, JSON.stringify(wrong))
+check('a wheel-fastener range prints the service-manual instruction', sanitizeTorqueSpec('80-100 ft-lbs', 'Lug nuts') === TORQUE_SERVICE_MANUAL)
+check('a published range for another fastener prints as given', sanitizeTorqueSpec(' 18-22 ft-lbs ', 'Valve cover bolts') === '18-22 ft-lbs')
+check('an exact spec prints as given', sanitizeTorqueSpec(' 150 ft-lbs ', 'Lug nuts') === '150 ft-lbs')
 const step = stripGenericTorque('Install wheel and torque lug nuts to 80-100 ft-lbs in a star pattern')
-check('a range inside a step is replaced, reading as a sentence',
+check('a wheel range inside a step is replaced, reading as a sentence',
   step === 'Install wheel and torque lug nuts to the exact spec (check the service manual for this vehicle) in a star pattern', step)
-check('a range with no "to" before it still reads', stripGenericTorque('Lugs: 80-100 ft-lbs') === 'Lugs: to the exact spec (check the service manual for this vehicle)')
+check('a wheel range with no "to" before it still reads', stripGenericTorque('Lugs: 80-100 ft-lbs') === 'Lugs: to the exact spec (check the service manual for this vehicle)')
+const mixed = stripGenericTorque('Torque the lug nuts to 80-100 ft-lbs. Torque the caliper bolts to 25-30 ft-lbs.')
+check('only the wheel sentence loses its range', mixed === 'Torque the lug nuts to the exact spec (check the service manual for this vehicle). Torque the caliper bolts to 25-30 ft-lbs.', mixed)
+check('a steering wheel or fan wheel is not a wheel fastener', stripGenericTorque('Torque the steering wheel nut to 30-40 ft-lbs') === 'Torque the steering wheel nut to 30-40 ft-lbs')
 
 const g = normaliseGuide({
   kind: 'diagnostic',
-  torque: [{ part: 'Lug nuts', spec: '100-130 ft-lbs' }, { part: 'Caliper bracket bolts', spec: '148 ft-lbs' }, { part: '', spec: '20 ft-lbs' }],
-  steps: ['Torque lugs to 100 to 140 ft lbs'], tools: [], warning: 'Retorque to 80-100 ft-lbs after 50 miles',
+  torque: [{ part: 'Lug nuts', spec: '100-130 ft-lbs' }, { part: 'Caliper bracket bolts', spec: '148 ft-lbs' }, { part: '', spec: '20 ft-lbs' }, { part: 'Caliper slide pins', spec: '20-25 ft-lbs' }],
+  steps: ['Torque lugs to 100 to 140 ft lbs'], tools: [], warning: 'Retorque the wheel to 80-100 ft-lbs after 50 miles',
   hours_low: 1, hours_high: 2, parts: [{ name: 'Brake pads', qty: 1 }],
 })
-check('normaliseGuide: the range spec becomes the service manual', g.torque[0]?.spec === TORQUE_SERVICE_MANUAL, JSON.stringify(g.torque))
+check('normaliseGuide: the lug-nut range spec becomes the service manual', g.torque[0]?.spec === TORQUE_SERVICE_MANUAL, JSON.stringify(g.torque))
 check('normaliseGuide: the exact spec is kept', g.torque[1]?.spec === '148 ft-lbs')
-check('normaliseGuide: a torque entry with no part is dropped', g.torque.length === 2)
-check('normaliseGuide: no range in steps or warning', findTorqueRanges(g.steps.join(' ') + g.warning).length === 0, g.steps[0] + ' | ' + g.warning)
+check('normaliseGuide: a published range for a non-wheel part is kept', g.torque[2]?.spec === '20-25 ft-lbs', JSON.stringify(g.torque))
+check('normaliseGuide: a torque entry with no part is dropped', g.torque.length === 3)
+check('normaliseGuide: no wheel range in steps or warning', findTorqueRanges(g.steps.join(' ') + g.warning).length === 0, g.steps[0] + ' | ' + g.warning)
 check('normaliseGuide: kind diagnostic carries through', g.kind === 'diagnostic')
 
 // 5. Hours.

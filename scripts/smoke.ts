@@ -66,7 +66,7 @@ import { deliverHDDocument } from '../src/lib/hd/deliver-document'
 import { parseLaborEstimate, estimateLabel, parseDiagnosisLabor } from '../src/lib/labor-estimate'
 import { parseAnalysis, safetyBlocksFor } from '../src/lib/hd/qw-analysis'
 import { normaliseGuide } from '../src/lib/tech-guide'
-import { typedJobLine } from '../src/lib/hd/typed-job'
+import { typedJobLine, typedJobSnapshot } from '../src/lib/hd/typed-job'
 import { customerExemption } from '../src/lib/tax-exemption'
 import { draftFromExemption, exemptionFromDraft } from '../src/components/shared/TaxExemptionField'
 import { counterStockLines, wrongCountLabel, shownAvailable } from '../src/lib/parts/stock-display'
@@ -7436,8 +7436,12 @@ main()
 // under its own system prompt (and a trailer job by the truck route with the trailer
 // addendum), turned into a line by the page's own builder, saved as an HD quote with the
 // shop's hours over the AI's. The override is detected and - for 4a8c046f - NOT recorded.
-// Migration 201's unit columns must exist. Only the reefer tab is server-rendered, so the
-// truck and trailer boxes are not asserted here (manual Preview check).
+// Migration 201's unit columns must exist.
+// Dec 19, 2026: ?tab=truck and ?tab=trailer render those tabs on first paint, so the truck
+// and trailer boxes ARE asserted now (they shipped untested before); every typed job must
+// come back with an answer, never a 504 (the reefer route was capped at 60s); the trailer
+// box sits ABOVE the reference library; and a trailer job's safety block reaches the work
+// order's banner through the snapshot the quote form saves.
 async function flowHt(): Promise<void> {
   const F = 'Ht HD typed job'
   const DEMO = '4a8c046f-7db3-42bb-8422-fd47efb7678c'
@@ -7449,10 +7453,27 @@ async function flowHt(): Promise<void> {
       && qw.text.includes('Type the job being performed') && qw.text.includes('Symptom / Question'),
     qw ? (qw.html.includes('hd-typed-job-reefer') ? 'rendered' : 'no typed-job box') : 'did not load')
 
+  // 1b. The truck and trailer tabs, opened the way a link opens them.
+  const qwTruck = await page('/hd/quickwrench?tab=truck')
+  record(F, 'the truck tab renders its typed-job box (?tab=truck)',
+    !!qwTruck && qwTruck.html.includes('data-testid="hd-typed-job-truck"') && qwTruck.html.includes('id="hd-typed-job-input-truck"')
+      && qwTruck.html.includes('data-testid="hd-typed-job-add-truck"'),
+    qwTruck ? (qwTruck.html.includes('hd-typed-job-truck') ? 'rendered' : 'no truck typed-job box') : 'did not load')
+  const qwTrailer = await page('/hd/quickwrench?tab=trailer')
+  const boxAt = qwTrailer ? qwTrailer.html.indexOf('data-testid="hd-typed-job-trailer"') : -1
+  const libAt = qwTrailer ? qwTrailer.html.indexOf('Loading trailer reference') : -1
+  record(F, 'the trailer tab renders its typed-job box (?tab=trailer)',
+    boxAt >= 0 && !!qwTrailer && qwTrailer.html.includes('id="hd-typed-job-input-trailer"') && qwTrailer.html.includes('aria-label="Trailer make"'),
+    qwTrailer ? (boxAt >= 0 ? 'rendered' : 'no trailer typed-job box') : 'did not load')
+  record(F, 'on the trailer tab the typed-job box sits ABOVE the reference library',
+    boxAt >= 0 && libAt >= 0 && boxAt < libAt, `box at ${boxAt}, library at ${libAt}`)
+
   // 2. A reefer typed job, answered live through the reefer route.
   const job = 'Replace condenser fan motor'
   const rr = await api('POST', '/api/hd/quickwrench', { mode: 'reefer', job, manufacturer: 'Thermo King', model: 'Precedent S-600', unitType: 'trailer' })
   const answer = typeof rr.json.analysis === 'string' ? rr.json.analysis : ''
+  record(F, 'the reefer route returns an answer to a typed job, not a timeout', rr.status !== 504 && rr.status !== 502 && answer.trim().length > 0,
+    `-> ${rr.status}${rr.status === 504 ? ' (function timeout)' : ''}`)
   if (!record(F, 'the reefer route answers a typed job', rr.status === 200 && answer.trim().length > 0 && rr.json.equipment === 'reefer',
     `-> ${rr.status} ${String(rr.json.error ?? '')} ${answer.length} chars`)) return
   const est = parseDiagnosisLabor(answer).mobile
@@ -7462,19 +7483,35 @@ async function flowHt(): Promise<void> {
   record(F, 'its answer carries no dollar figure', !/\$\s?\d/.test(answer), (answer.match(/\$\s?\d[\d,.]*/g) ?? []).join(' '))
 
   // 3. A trailer typed job, through the truck route with the trailer addendum.
+  let trailerAnswer = ''
   try {
     const tr = await fetch(`${BASE}/api/hd/truck-diagnostic`, {
       method: 'POST', headers: { cookie, 'Content-Type': 'application/json' },
       body: JSON.stringify({ job: 'Replace spring brake chamber, axle 2 curb side', equipment: 'trailer', trailerMake: 'Utility', trailerModel: '3000R' }),
     })
     const tText = await tr.text()
-    record(F, 'the truck route answers a trailer typed job (no engine, no code needed)', tr.ok && tText.trim().length > 0, `-> ${tr.status} ${tText.slice(0, 120)}`)
+    record(F, 'the truck route answers a trailer typed job (no engine, no code needed)', tr.ok && tText.trim().length > 0 && tr.status !== 504, `-> ${tr.status} ${tText.slice(0, 120)}`)
+    if (tr.ok) trailerAnswer = tText
     const blocks = safetyBlocksFor(tText)
     record(F, 'the trailer answer renders a safety block that says to cage the spring brake',
       blocks.length > 0 && /cag(e|ing)/i.test(blocks.map(b => b.text).join(' ')),
       `${blocks.length} block(s); ${/cag(e|ing)/i.test(tText) ? 'caging is in the answer' : 'caging is NOT in the answer'}`)
   } catch (e) {
     record(F, 'the truck route answers a trailer typed job', false, e instanceof Error ? e.message : String(e))
+  }
+
+  // 3b. A TRUCK typed job - the truck tab's own path, never exercised before Dec 19.
+  try {
+    const tk = await fetch(`${BASE}/api/hd/truck-diagnostic`, {
+      method: 'POST', headers: { cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job: 'Replace air dryer cartridge', equipment: 'truck', vehicleYear: '2020', vehicleMake: 'Freightliner', vehicleModel: 'Cascadia', truckBrand: 'Detroit', engineModel: 'DD15' }),
+    })
+    const kText = await tk.text()
+    record(F, 'the truck route answers a truck typed job with an answer, not a timeout',
+      tk.ok && tk.status !== 504 && kText.trim().length > 0 && parseAnalysis(kText).some(s => s.key === 'COMMON FIX'),
+      `-> ${tk.status} ${kText.length} chars${tk.status === 504 ? ' (function timeout)' : ''}`)
+  } catch (e) {
+    record(F, 'the truck route answers a truck typed job', false, e instanceof Error ? e.message : String(e))
   }
 
   // 4. The line the page builds, the shop's hours over the AI's, saved as an HD quote.
@@ -7518,6 +7555,36 @@ async function flowHt(): Promise<void> {
     else record(F, 'exactly one labor_adjustments row for the line, across two saves', rows.length === 1, `${rows.length} row(s)`)
   } catch (e) {
     record(F, 'labor_adjustments can be read', false, e instanceof Error ? e.message : String(e))
+  }
+
+  // 5b. A trailer job's safety reaches the WORK ORDER (Dec 19, 2026): the quote form saves
+  // the answer as a snapshot on the new quote (lib/hd/typed-job typedJobSnapshot), the
+  // conversion carries it, and the banner renders its safety block.
+  if (!trailerAnswer) {
+    record(F, "a trailer job's safety block reaches the work order banner", false, 'no trailer answer to carry (step 3 failed)')
+  } else {
+    const tLine = typedJobLine({ id: crypto.randomUUID(), job: `${MARK} Replace spring brake chamber`, equipment: 'trailer', answer: trailerAnswer, hours: 1 })
+    const tq = await api('POST', '/api/hd/quotes', {
+      customer_name: `${MARK} typed trailer`, unit_manufacturer: 'Utility', unit_model: '3000R', unit_number: 'HT-2',
+      complaint: `${MARK} - trailer typed job`, status: 'draft', line_items: [tLine],
+      labor_rate: 100, subtotal_labor: 100, subtotal_parts: 0, tax_rate: 0, tax_amount: 0, total: 100,
+    })
+    await adoptSmokeCustomer(tq.json.customer_id)
+    const tqId = String((tq.json.quote as Record<string, unknown> | undefined)?.id ?? '')
+    if (tqId) created.hdQuotes.add(tqId)
+    const snap = typedJobSnapshot({ line_id: tLine.id, job: tLine.description, equipment: 'trailer', answer: trailerAnswer, manufacturer: 'Utility', model: '3000R' })
+    const sv = tqId ? await api('POST', '/api/hd/diagnostic-snapshots', { quote_id: tqId, tool: snap.tool, analysis: snap.analysis, manufacturer: snap.manufacturer, model: snap.model, symptom: snap.symptom }) : null
+    record(F, 'the trailer job is saved onto its quote as a snapshot (tool truck, "Trailer job")',
+      !!sv && (sv.status === 200 || sv.status === 201) && snap.tool === 'truck' && snap.symptom.startsWith('Trailer job:'),
+      sv ? `-> ${sv.status} ${String(sv.json.error ?? '')}` : `quote not saved -> ${tq.status}`)
+    if (tqId) await api('POST', `/api/hd/quotes/${tqId}/work-order`, { record_verbal_approval: true, note: `${MARK} trailer banner` })
+    const tw = tqId ? await rest<{ id: string }>(`hd_work_orders?quote_id=eq.${tqId}&select=id`) : []
+    for (const w of tw) created.hdWorkOrders.add(w.id)
+    const wp = tw[0] ? await page(`/hd/work-orders/${tw[0].id}`) : null
+    const banner = wp ? (wp.html.split('data-testid="wo-safety-banner"')[1] ?? '').slice(0, 6000) : ''
+    record(F, 'the work order made from it shows the cage-the-spring-brake block in its safety banner',
+      !!wp && banner.length > 0 && /cag(e|ing)/i.test(banner),
+      !tw[0] ? 'the quote did not convert' : !wp ? 'work order page did not load' : banner ? (/cag(e|ing)/i.test(banner) ? 'banner carries it' : 'banner without caging') : 'no safety banner')
   }
 
   // 6. Migration 201: the unit columns exist.
