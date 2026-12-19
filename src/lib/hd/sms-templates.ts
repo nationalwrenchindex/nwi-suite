@@ -10,6 +10,7 @@
 // from anywhere (route handlers, cron jobs, tests) without pulling server deps.
 
 import { money } from '@/lib/format'
+import { cleanEmailName } from '@/lib/email-from'
 
 /** Hard ceiling for an outbound body: 320 chars, the stated 2-SMS budget.
  *
@@ -94,8 +95,9 @@ const DANGLING = new Set(['and', '&', '+', 'of', 'the', 'a', 'an', 'for', 'in', 
  * header) is collapsed; the characters are left as typed.
  */
 export function emailBusinessName(name: string | null | undefined): string {
-  const clean = String(name ?? '').replace(/\s+/g, ' ').trim()
-  return clean || 'Your service provider'
+  // The one email-name cleaner (lib/email-from); the stand-in is for the subject and
+  // body only - the From header uses senderFrom, which never prints it.
+  return cleanEmailName(name) || 'Your service provider'
 }
 
 export interface InvoiceSmsInput {

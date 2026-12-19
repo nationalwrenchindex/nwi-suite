@@ -100,15 +100,17 @@ async function sendSms(to: string, body: string): Promise<{ success: boolean; er
 // Never throws. A bounced or misconfigured email must not stop an invoice being
 // saved and marked sent — the caller surfaces the error in the response instead.
 const INVOICE_FROM = process.env.INVOICE_FROM_EMAIL ?? 'invoices@nationalwrenchindex.com'
+// The customer sees the shop's name in From (lib/email-from, Dec 19, 2026).
+import { senderFrom } from '@/lib/email-from'
 
-async function sendEmail(to: string, subject: string, text: string, html?: string): Promise<{ success: boolean; error?: string }> {
+async function sendEmail(to: string, subject: string, text: string, html: string | undefined, businessName: string | null | undefined): Promise<{ success: boolean; error?: string }> {
   const apiKey = process.env.RESEND_API_KEY
   if (!apiKey) return { success: false, error: 'RESEND_API_KEY not set' }
 
   try {
     const { Resend } = await import('resend')
     const { error } = await new Resend(apiKey).emails.send({
-      from:    INVOICE_FROM,
+      from:    senderFrom(businessName, INVOICE_FROM),
       to,
       subject,
       text,
@@ -340,7 +342,7 @@ export async function POST(
       garageHtml: section.html,
     })
 
-    const r     = await sendEmail(email, subject, text, html)
+    const r     = await sendEmail(email, subject, text, html, p?.business_name)
     emailSent   = r.success
     emailError  = r.error
   }

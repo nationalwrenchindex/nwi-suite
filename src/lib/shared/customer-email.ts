@@ -8,6 +8,8 @@
 //
 // SERVER ONLY — imports nodemailer lazily so it never reaches a client bundle.
 
+import { senderFrom } from '@/lib/email-from'
+
 export interface SendResult {
   success: boolean
   error?:  string
@@ -17,12 +19,15 @@ export async function sendCustomerEmail(
   to:      string,
   subject: string,
   text:    string,
+  /** The subscriber's business name, for the From header (lib/email-from). */
+  businessName: string | null | undefined,
 ): Promise<SendResult> {
   const host = process.env.SMTP_HOST
   const port = Number(process.env.SMTP_PORT ?? 587)
   const user = process.env.SMTP_USER
   const pass = process.env.SMTP_PASS
-  const from = process.env.SMTP_FROM ?? user ?? 'notifications@nationalwrenchindex.com'
+  // The customer sees the shop's name in From (lib/email-from, Dec 19, 2026).
+  const from = senderFrom(businessName, process.env.SMTP_FROM ?? user ?? 'notifications@nationalwrenchindex.com')
 
   // Not configured is reported, never thrown: a shop with no SMTP set up should still
   // be able to send the SMS half of an approval request.

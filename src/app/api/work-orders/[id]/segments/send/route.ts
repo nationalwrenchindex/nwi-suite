@@ -132,6 +132,7 @@ export async function POST(
       customer.email,
       `${bizName} — approval needed on work order ${wo.work_order_number}`,
       emailText,
+      profile?.business_name as string | null | undefined,
     )
     emailSent  = r.success
     emailError = r.error

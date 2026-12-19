@@ -36,6 +36,8 @@ export const dynamic = 'force-dynamic'
 // domain, so the message is SPF/DKIM signed; the visible branding is the subscriber's
 // and is set by buildQuoteEmail.
 const QUOTE_FROM = process.env.INVOICE_FROM_EMAIL ?? 'invoices@nationalwrenchindex.com'
+// The customer sees the shop's name in From (lib/email-from, Dec 19, 2026).
+import { senderFrom } from '@/lib/email-from'
 
 interface SendBody {
   method?: 'sms' | 'email' | 'link'
@@ -268,7 +270,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     try {
       const { Resend } = await import('resend')
       const { error: sendErr } = await new Resend(apiKey).emails.send({
-        from: QUOTE_FROM, to: toEmail, subject, text,
+        from: senderFrom(prof.business_name as string | null | undefined, QUOTE_FROM), to: toEmail, subject, text,
       })
       if (sendErr) {
         return NextResponse.json({

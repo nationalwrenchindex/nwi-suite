@@ -30,6 +30,8 @@ export const dynamic = 'force-dynamic'
 // Same sender as the LD invoice route: nationalwrenchindex.com is a verified
 // Resend domain, so the mail is SPF/DKIM-signed and does not land in spam.
 const INVOICE_FROM = process.env.INVOICE_FROM_EMAIL ?? 'invoices@nationalwrenchindex.com'
+// The customer sees the shop's name in From (lib/email-from, Dec 19, 2026).
+import { senderFrom } from '@/lib/email-from'
 
 interface SendBody {
   method: 'sms' | 'email'
@@ -379,7 +381,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     try {
       const { Resend } = await import('resend')
       const { error: sendErr } = await new Resend(apiKey).emails.send({
-        from:    INVOICE_FROM,
+        from:    senderFrom(profile?.business_name as string | null | undefined, INVOICE_FROM),
         to:      toEmail,
         subject,
         text,
