@@ -12,6 +12,9 @@ import { generateDiagnostic, isGeminiConfigured } from '@/lib/gemini/client'
 import { formatDiagnostic } from '@/lib/gemini/formatter'
 import { detectsHazard } from '@/lib/gemini/hazard'
 import { sendNewCacheAlert } from '@/lib/email-alerts'
+import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
+import { cleanTypedJob, type HdEquipment } from '@/lib/hd/typed-job'
+import { typedJobDirective, typedJobSearchDirective, truckRouteSystemPrompt, TYPED_JOB_FORMAT_NOTE } from '@/lib/hd/typed-job-prompts'
 
 // Dedicated truck-engine DTC route. Streams the answer back so the connection
 // stays alive while web search runs (a full search can take 10-30s) and the tech
@@ -78,6 +81,13 @@ export async function POST(req: NextRequest) {
       vehicleMake?:  string
       vehicleModel?: string
       vehicleEngine?: string
+      // Typed job (lib/hd/typed-job): the job being performed, on the truck or a trailer.
+      job?:          string
+      equipment?:    string
+      trailerYear?:  string
+      trailerMake?:  string
+      trailerModel?: string
+      trailerVin?:   string
     }
     try {
       body = await req.json()
@@ -86,12 +96,23 @@ export async function POST(req: NextRequest) {
     }
 
     const { truckBrand, engineModel, spn, fmi, symptom: truckSymptom, vehicleYear, vehicleMake, vehicleModel, vehicleEngine } = body
-    if (!truckBrand || !engineModel) {
-      return NextResponse.json({ error: 'truckBrand and engineModel required' }, { status: 400 })
+
+    // A TYPED JOB (lib/hd/typed-job) runs under TRUCK_SYSTEM_PROMPT - the same safety
+    // rules as a diagnosis - with the job in the user turn. A trailer job adds the
+    // trailer safety addendum (spring brake caging, chocking) to that system prompt.
+    // It needs no engine and no fault code; it is never cached.
+    const typedJob = cleanTypedJob(body.job)
+    const equipment: HdEquipment = typedJob && body.equipment === 'trailer' ? 'trailer' : 'truck'
+    if (!typedJob) {
+      if (!truckBrand || !engineModel) {
+        return NextResponse.json({ error: 'truckBrand and engineModel required' }, { status: 400 })
+      }
+      if (!spn && !fmi && !truckSymptom) {
+        return NextResponse.json({ error: 'SPN, FMI, or symptom required' }, { status: 400 })
+      }
     }
-    if (!spn && !fmi && !truckSymptom) {
-      return NextResponse.json({ error: 'SPN, FMI, or symptom required' }, { status: 400 })
-    }
+    const systemPrompt = typedJob ? truckRouteSystemPrompt(equipment) : TRUCK_SYSTEM_PROMPT
+    const searchDirective = typedJob ? typedJobSearchDirective(equipment) : TRUCK_WEB_SEARCH_DIRECTIVE
 
     // Vehicle identity drives vehicle-specific results — surface it first so the
     // model searches for the exact year/make/model + code (or asks if missing).
@@ -123,7 +144,26 @@ export async function POST(req: NextRequest) {
     if (fmi !== undefined && fmi !== '') parts.push(`FMI (Failure Mode Identifier): ${fmi}`)
     if (truckSymptom) parts.push(`Symptom/Question: ${truckSymptom}`)
     if (searchQuery)  parts.push(`Run this web search first: "${searchQuery} diagnostic repair procedure"`)
-    const truckUserPrompt = parts.join('\n')
+    const trailerBits = [
+      body.trailerYear?.trim()  ? `Year: ${body.trailerYear.trim()}`   : null,
+      body.trailerMake?.trim()  ? `Make: ${body.trailerMake.trim()}`   : null,
+      body.trailerModel?.trim() ? `Model: ${body.trailerModel.trim()}` : null,
+      body.trailerVin?.trim()   ? `VIN: ${body.trailerVin.trim()}`     : null,
+    ].filter(Boolean)
+    const truckUserPrompt = !typedJob ? parts.join('\n')
+      : equipment === 'trailer'
+        ? [
+            'Equipment: TRAILER',
+            trailerBits.length ? `Trailer - ${trailerBits.join(', ')}` : 'Trailer: year, make and model not given - say what the answer depends on.',
+            '',
+            typedJobDirective('trailer', typedJob),
+          ].join('\n')
+        : [
+            vehicleBits.length ? `Vehicle - ${vehicleBits.join(', ')}` : 'Vehicle: not specified - say what the answer depends on.',
+            truckBrand && engineModel ? `Engine: ${truckBrand} ${engineModel}` : null,
+            '',
+            typedJobDirective('truck', typedJob),
+          ].filter(v => v !== null).join('\n')
 
     // ── Response cache (engine + fault-code keyed) ──────────────────────────
     // The key is faithful only when the answer depends solely on engine brand +
@@ -133,7 +173,7 @@ export async function POST(req: NextRequest) {
     const spnKey = spn?.trim() ?? ''
     const fmiKey = fmi?.trim() ?? ''
     const vehicleSpecific = !!(vehicleYear?.trim() || vehicleMake?.trim() || vehicleModel?.trim() || vehicleEngine?.trim())
-    const cacheable = (spnKey.length > 0 || fmiKey.length > 0) && !(truckSymptom?.trim()) && !vehicleSpecific
+    const cacheable = !typedJob && (spnKey.length > 0 || fmiKey.length > 0) && !(truckSymptom?.trim()) && !vehicleSpecific
     const cacheKey  = `truck-${truckBrand}-${engineModel}-${spnKey}-${fmiKey}`
 
     if (cacheable) {
@@ -182,14 +222,16 @@ export async function POST(req: NextRequest) {
         try {
           const { text: rawText, citations: cites } = await generateDiagnostic(
             truckUserPrompt,
-            `${TRUCK_WEB_SEARCH_DIRECTIVE}\n\n${TRUCK_SYSTEM_PROMPT}`,
+            `${searchDirective}\n\n${systemPrompt}`,
           )
           if (rawText.trim()) {
             const formatted = await formatDiagnostic(rawText, {
               engineBrand: truckBrand, engineModel, spn: spnKey, fmi: fmiKey,
+              ...(typedJob ? { jobNote: TYPED_JOB_FORMAT_NOTE } : {}),
             })
             citations = cites
-            emit(formatted.trim())
+            // A typed job's parts: manufacturer cross-references only, never a reseller.
+            emit(typedJob ? filterCrossReferences(formatted.trim()).text : formatted.trim())
           }
         } catch (gemErr) {
           summarizeErr('gemini diagnostic', gemErr)
@@ -204,7 +246,7 @@ export async function POST(req: NextRequest) {
               {
                 model:      'claude-haiku-4-5-20251001',
                 max_tokens: 1500,
-                system:     TRUCK_SYSTEM_PROMPT,
+                system:     systemPrompt,
                 messages:   [{ role: 'user', content: truckUserPrompt }],
               },
               { maxRetries: 0, timeout: 45_000 },
@@ -214,7 +256,7 @@ export async function POST(req: NextRequest) {
               .map(b => (b as Anthropic.TextBlock).text)
               .join('\n')
               .trim()
-            emit(t)
+            emit(typedJob ? filterCrossReferences(t).text : t)
           } catch (fallbackErr) {
             summarizeErr('haiku fallback', fallbackErr)
           }
@@ -250,8 +292,8 @@ export async function POST(req: NextRequest) {
               // is already streamed to the tech, so awaiting the email here does
               // not block their answer.
               await sendNewCacheAlert({
-                manufacturer:   truckBrand,
-                unitModel:      engineModel,
+                manufacturer:   truckBrand ?? '',
+                unitModel:      engineModel ?? '',
                 alarmCode:      [spnKey && `SPN ${spnKey}`, fmiKey && `FMI ${fmiKey}`].filter(Boolean).join(' ') || '—',
                 displayMessage: '',
                 cacheKey,

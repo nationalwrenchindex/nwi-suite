@@ -16,7 +16,8 @@ import { money } from '@/lib/format'
 import { textTone, tint, ON_FILL } from '@/lib/hd/text-tone'
 import SaveDiagnosticToDocument, { type SnapshotMeta } from '@/components/hd/SaveDiagnosticToDocument'
 import type { SnapshotTool } from '@/lib/hd/diagnostic-snapshots'
-import { parseDiagnosisLabor, tenthsMidpoint, type LaborEstimate as StatedLabor } from '@/lib/labor-estimate'
+import { estimateLabel, parseDiagnosisLabor, tenthsMidpoint, type LaborEstimate as StatedLabor } from '@/lib/labor-estimate'
+import { typedJobLine, TYPED_JOB_MAX, type HdEquipment } from '@/lib/hd/typed-job'
 import { parseAnalysis, safetyBlocksFor, stripLaborLines, type SafetyBlock } from '@/lib/hd/qw-analysis'
 import { FMI_CODES, FMI_MIN, FMI_MAX } from '@/lib/hd/fmi-codes'
 
@@ -707,6 +708,146 @@ function PartsManager({
         </div>
       )}
     </>
+  )
+}
+
+// ─── Typed jobs ──────────────────────────────────────────────────────────────
+// The job being performed, in plain words, straight to a quote line (lib/hd/typed-job).
+// The Symptom/Question box above diagnoses; this one adds jobs - as many as the quote
+// needs, no labor card required. Each answer is fetched from THIS tab's own route under
+// its own hardened system prompt and renders through AnalysisCard, so its safety blocks
+// (safetyBlocksFor) sit at the top exactly as a diagnosis's do. Hours start at the AI
+// range's midpoint in tenths, marked ESTIMATED; the shop's figure here (or on the quote)
+// is what bills.
+
+interface TypedJob {
+  id:        string
+  job:       string
+  equipment: HdEquipment
+  status:    'loading' | 'done' | 'error'
+  analysis:  string
+  error?:    string
+  /** The hours box: what the line bills. Seeded from the AI's midpoint. */
+  hours:     string
+}
+
+const EQUIPMENT_WORD: Record<HdEquipment, string> = { reefer: 'reefer unit', truck: 'truck', trailer: 'trailer' }
+
+function TypedJobsPanel({
+  equipment, jobs, laborRate, context, blocked, onAdd, onRemove, onRetry, onHours, onCreateQuote, children,
+}: {
+  equipment:     HdEquipment
+  jobs:          TypedJob[]
+  laborRate:     number | null
+  /** What the guide is told the machine is, in words ("Thermo King Precedent S-600"). */
+  context:       string
+  /** Why a job cannot be sent yet (no unit model picked), or null. */
+  blocked:       string | null
+  onAdd:         (job: string) => void
+  onRemove:      (id: string) => void
+  onRetry:       (id: string) => void
+  onHours:       (id: string, hours: string) => void
+  onCreateQuote: () => void
+  children?:     React.ReactNode
+}) {
+  const [text, setText] = useState('')
+  const [err, setErr]   = useState<string | null>(null)
+  const mine = jobs.filter(j => j.equipment === equipment)
+  const ready = mine.filter(j => j.status === 'done')
+  const add = () => {
+    const t = text.replace(/\s+/g, ' ').trim()
+    if (!t) { setErr('Type the job being performed first.'); return }
+    if (blocked) { setErr(blocked); return }
+    if (mine.some(j => j.job.toLowerCase() === t.toLowerCase())) { setErr('That job is already on this quote.'); return }
+    onAdd(t.slice(0, TYPED_JOB_MAX)); setText(''); setErr(null)
+  }
+  return (
+    <div className="rounded-xl p-4 space-y-3" style={{ background: 'var(--hd-card)', border: '1px solid var(--hd-border)' }} data-testid={`hd-typed-job-${equipment}`}>
+      <div>
+        <label htmlFor={`hd-typed-job-input-${equipment}`} className="block text-xs uppercase tracking-widest mb-1" style={{ color: 'var(--hd-accent-text)' }}>
+          Type the job being performed
+        </label>
+        <p className="text-xs mb-2" style={{ color: 'var(--hd-text-faint)' }}>
+          A job on this {EQUIPMENT_WORD[equipment]}, in your own words - it becomes a quote line with hours. Add as many as the quote needs. No labor card needed. The Symptom / Question box above is for diagnosis.
+        </p>
+        {children}
+        <div className="flex gap-2">
+          <input
+            id={`hd-typed-job-input-${equipment}`}
+            value={text}
+            maxLength={TYPED_JOB_MAX}
+            onChange={e => { setText(e.target.value); setErr(null) }}
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); add() } }}
+            placeholder={equipment === 'reefer' ? 'e.g. Replace condenser fan motor' : equipment === 'truck' ? 'e.g. Replace air dryer cartridge' : 'e.g. Replace brake chamber, axle 2 curb side'}
+            className="flex-1 rounded-lg px-3 py-2.5 text-sm"
+            style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)', color: 'var(--hd-text)', minHeight: 44 }}
+          />
+          <button type="button" onClick={add} className="px-4 rounded-lg text-sm font-semibold whitespace-nowrap"
+            style={{ background: HD_ORANGE, color: 'var(--hd-text)', minHeight: 44 }}>
+            Add job
+          </button>
+        </div>
+        {(err || blocked) && <p className="text-xs mt-1.5" style={{ color: 'var(--hd-negative)' }}>{err ?? blocked}</p>}
+        {context && <p className="text-[11px] mt-1.5" style={{ color: 'var(--hd-text-faint)' }}>The guide is told: {context}</p>}
+      </div>
+
+      {mine.map(j => {
+        const est = j.status === 'done' ? parseDiagnosisLabor(j.analysis).mobile : null
+        const hrs = Number(j.hours)
+        const overridden = est && j.hours.trim() !== '' && Number.isFinite(hrs) && Math.abs(hrs - est.suggested) > 0.001
+        return (
+          <div key={j.id} className="rounded-lg p-3 space-y-3" style={{ border: '1px solid var(--hd-border)' }} data-testid="hd-typed-job-item">
+            <div className="flex items-start justify-between gap-3">
+              <p className="text-sm font-semibold" style={{ color: 'var(--hd-text)' }}>{j.job}</p>
+              <button type="button" onClick={() => onRemove(j.id)} aria-label={`Remove ${j.job}`} className="text-lg leading-none" style={{ color: 'var(--hd-text-faint)' }}>×</button>
+            </div>
+            {j.status === 'loading' && <p className="text-sm" style={{ color: 'var(--hd-text-faint)' }}>Getting the procedure and hours…</p>}
+            {j.status === 'error' && (
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-sm" style={{ color: 'var(--hd-negative)' }}>{j.error}</p>
+                <button type="button" onClick={() => onRetry(j.id)} className="text-xs underline" style={{ color: 'var(--hd-accent-text)' }}>Try again</button>
+              </div>
+            )}
+            {j.status === 'done' && (
+              <>
+                <AnalysisCard
+                  parsedSections={parseAnalysis(j.analysis)}
+                  analysis={j.analysis}
+                  disclaimer={null}
+                  primaryTkSource={null}
+                  alarmPattern={null}
+                  tkSources={[]}
+                  laborRate={laborRate}
+                />
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <label htmlFor={`hd-typed-hours-${j.id}`} style={{ color: 'var(--hd-text-muted)' }}>Hours on the quote</label>
+                  <input
+                    id={`hd-typed-hours-${j.id}`}
+                    type="number" min={0} step={0.1}
+                    value={j.hours}
+                    onChange={e => onHours(j.id, e.target.value)}
+                    className="w-20 rounded px-2 py-1 text-right"
+                    style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)', color: 'var(--hd-text)' }}
+                  />
+                  {est
+                    ? <span className="text-xs uppercase tracking-wide" style={{ color: 'var(--hd-warn)' }} data-testid="hd-typed-job-estimate">
+                        {estimateLabel(est)}{overridden ? ` - AI suggested ${est.suggested}h, yours bills` : ''}
+                      </span>
+                    : <span className="text-xs" style={{ color: 'var(--hd-text-faint)' }}>The answer gave no hours - enter them.</span>}
+                </div>
+              </>
+            )}
+          </div>
+        )
+      })}
+
+      {ready.length > 0 && (
+        <button type="button" onClick={onCreateQuote} className="w-full py-3 rounded-lg text-sm font-semibold"
+          style={{ background: HD_ORANGE, color: 'var(--hd-text)', minHeight: 48 }} data-testid={`hd-typed-job-create-quote-${equipment}`}>
+          Create Quote with {ready.length} typed job{ready.length === 1 ? '' : 's'}
+        </button>
+      )}
+    </div>
   )
 }
 
@@ -1427,6 +1568,13 @@ export default function HDQuickWrenchPage() {
   const [truckLoadingMsg,   setTruckLoadingMsg]   = useState('Analyzing fault code...')
   const truckLoadingRef = useRef<number>(0)
   const [truckAnalysis,     setTruckAnalysis]     = useState<string | null>(null)
+  // Typed jobs (lib/hd/typed-job), every tab's, kept here so a tab switch keeps them.
+  const [typedJobs,         setTypedJobs]         = useState<TypedJob[]>([])
+  // The trailer a Trailer Systems typed job is on. Told to the guide; carried to the quote.
+  const [trailerYear,       setTrailerYear]       = useState('')
+  const [trailerMake,       setTrailerMake]       = useState('')
+  const [trailerModel,      setTrailerModel]      = useState('')
+  const [trailerVin,        setTrailerVin]        = useState('')
   const [truckDisclaimer,   setTruckDisclaimer]   = useState<string | null>(null)
   const [truckError,        setTruckError]        = useState<string | null>(null)
 
@@ -2021,11 +2169,12 @@ export default function HDQuickWrenchPage() {
   // this used to send the quote landed ON TOP of that fee: $145 + $145. Both now get the
   // fee decision (the box on this screen) and no line. Only the work order, which has no
   // diagnostic fee field at booking, still gets the labor line.
-  function diagFeeFields(dest: WorkflowDest) {
+  // hasDiagnosis false: a push of typed jobs only - nothing was diagnosed, so no fee.
+  function diagFeeFields(dest: WorkflowDest, hasDiagnosis = true) {
     return dest !== 'work_order'
       // The shop's own fee when it has set one; an hour of labor otherwise, which is
       // what this screen priced it at before there was anywhere to say otherwise.
-      ? { ...(laborRate != null ? { labor_rate: laborRate } : {}), include_diagnostic: includeDiagFee,
+      ? { ...(laborRate != null ? { labor_rate: laborRate } : {}), include_diagnostic: hasDiagnosis && includeDiagFee,
           ...((diagnosticFee ?? laborRate) != null ? { diagnostic_fee: diagnosticFee ?? laborRate } : {}) }
       // No rate known: the destination form prices at the shop's rate from Settings.
       : (laborRate != null ? { labor_rate: laborRate } : {})
@@ -2068,8 +2217,94 @@ export default function HDQuickWrenchPage() {
     setUnitLookupPending(true)
   }
 
+  // ── Typed jobs ──
+  // Each goes to THIS tab's own route under its own hardened system prompt (lib/hd/
+  // typed-job): reefer -> /api/hd/quickwrench; truck and trailer -> /api/hd/truck-
+  // diagnostic (a trailer adds the trailer safety addendum there). The machine's fields
+  // are sent with it, so the guide knows which machine the job is on.
+  function typedJobRequest(equipment: HdEquipment, job: string): { url: string; body: Record<string, unknown> } {
+    if (equipment === 'reefer') {
+      return { url: '/api/hd/quickwrench', body: { mode: 'reefer', job, manufacturer, model, unitType, serialNumber: serialNumber.trim() } }
+    }
+    if (equipment === 'truck') {
+      return { url: '/api/hd/truck-diagnostic', body: { job, equipment: 'truck', truckBrand, engineModel, vehicleYear, vehicleMake, vehicleModel, vehicleEngine } }
+    }
+    return { url: '/api/hd/truck-diagnostic', body: { job, equipment: 'trailer', trailerYear, trailerMake, trailerModel, trailerVin } }
+  }
+
+  async function fetchTypedJob(id: string, equipment: HdEquipment, job: string) {
+    setTypedJobs(js => js.map(j => j.id === id ? { ...j, status: 'loading', error: undefined } : j))
+    try {
+      const { url, body } = typedJobRequest(equipment, job)
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      let answer = ''
+      if ((res.headers.get('content-type') ?? '').includes('application/json')) {
+        const j = await res.json().catch(() => ({})) as { error?: unknown; analysis?: unknown }
+        if (!res.ok) throw new Error(typeof j.error === 'string' ? j.error : `Request failed (${res.status})`)
+        answer = typeof j.analysis === 'string' ? j.analysis : ''
+      } else {
+        if (!res.ok) throw new Error(`Request failed (${res.status})`)
+        answer = await res.text()
+      }
+      if (!answer.trim()) throw new Error('No answer came back. Try again.')
+      // The line starts at the AI's midpoint in tenths; no figure in the answer, no hours.
+      const est = parseDiagnosisLabor(answer).mobile
+      setTypedJobs(js => js.map(j => j.id === id ? { ...j, status: 'done', analysis: answer, hours: est ? String(est.suggested) : '' } : j))
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'That job could not be answered. Try again.'
+      setTypedJobs(js => js.map(j => j.id === id ? { ...j, status: 'error', error: msg } : j))
+    }
+  }
+
+  function addTypedJob(equipment: HdEquipment, job: string) {
+    const id = crypto.randomUUID()
+    setTypedJobs(js => [...js, { id, job, equipment, status: 'loading', analysis: '', hours: '' }])
+    void fetchTypedJob(id, equipment, job)
+  }
+  const removeTypedJob = (id: string) => setTypedJobs(js => js.filter(j => j.id !== id))
+  const setTypedHours  = (id: string, hours: string) => setTypedJobs(js => js.map(j => j.id === id ? { ...j, hours } : j))
+  function retryTypedJob(id: string) {
+    const j = typedJobs.find(x => x.id === id)
+    if (j) void fetchTypedJob(j.id, j.equipment, j.job)
+  }
+
+  /** This tab's answered typed jobs as quote lines, at the hours in their boxes. */
+  function typedLines(equipment: HdEquipment) {
+    return typedJobs
+      .filter(j => j.equipment === equipment && j.status === 'done')
+      .map(j => typedJobLine({
+        id: j.id, job: j.job, equipment, answer: j.analysis,
+        hours: j.hours.trim() === '' ? null : Number(j.hours),
+      }))
+  }
+
+  // The trailer's own hand-off: typed jobs only (Trailer ABS keeps its own). The unit
+  // fields are the TRAILER's; there is no truck on this document.
+  function pushTrailerTo(dest: WorkflowDest) {
+    const typed = typedLines('trailer')
+    if (typed.length === 0) return
+    pushPrefill({
+      complaint:   `Trailer${[trailerYear, trailerMake, trailerModel].some(v => v.trim()) ? ' ' + [trailerYear, trailerMake, trailerModel].map(v => v.trim()).filter(Boolean).join(' ') : ''} — ${typed.map(l => l.description).join('; ')}`,
+      diagnosis:   '',
+      notes:       '',
+      unit_manufacturer: trailerMake.trim(),
+      unit_model:        trailerModel.trim(),
+      unit_serial:       '',
+      ...(trailerYear.trim() ? { unit_year: trailerYear.trim() } : {}),
+      truck_make: '', truck_model: '', truck_year: '',
+      ...(trailerVin.trim() ? { vin: trailerVin.trim().toUpperCase() } : {}),
+      ...customerHandoff(qwCustomer, null, ''),
+      service_type: 'Trailer Repair',
+      ...diagFeeFields(dest, false),
+      lineItems: typed,
+    }, dest)
+  }
+
   function pushReeferTo(dest: WorkflowDest) {
-    if (analysis === null) return
+    // A diagnosis, typed jobs, or both. Typed jobs alone carry no diagnosis line and no fee.
+    const typed = typedLines('reefer')
+    if (analysis === null && typed.length === 0) return
+    const hasDiag = analysis !== null
     // Verified labor times aren't present on the client-side tk_sources payload,
     // so this falls back to standard hours; if a book_time/mobile_time ever ships
     // on that payload it is used automatically.
@@ -2082,7 +2317,9 @@ export default function HDQuickWrenchPage() {
     const codeLabel = code ? `Code ${code}` : 'Diagnostic'
 
     const prefill = {
-      complaint:         `${manufacturer} ${model} — ${codeLabel}${disp ? ': ' + disp : ''}`,
+      complaint:         hasDiag
+        ? `${manufacturer} ${model} — ${codeLabel}${disp ? ': ' + disp : ''}`
+        : `${manufacturer} ${model} — ${typed.map(l => l.description).join('; ')}`,
       diagnosis:         '',
       notes: [
         bmNumber     ? `BM Number: ${bmNumber}`       : null,
@@ -2105,10 +2342,10 @@ export default function HDQuickWrenchPage() {
       // unit_hours_last_known, offered under the destination's box - never in it.
       ...(engineHours.trim() ? { unit_hours: engineHours.trim() } : {}),
       ...(!engineHours.trim() && reeferLastKnown() != null ? { unit_hours_last_known: reeferLastKnown() } : {}),
-      service_type:      'Reefer Diagnostic',
-      ...diagFeeFields(dest),
+      service_type:      hasDiag ? 'Reefer Diagnostic' : 'Reefer Repair',
+      ...diagFeeFields(dest, hasDiag),
       lineItems: [
-        {
+        ...(analysis === null ? [] : [{
           id:                     crypto.randomUUID(),
           type:                   'labor' as const,
           description:            `HD Diagnostic & Repair — ${manufacturer} ${model} ${codeLabel}${disp ? ' (' + disp + ')' : ''}`,
@@ -2119,23 +2356,29 @@ export default function HDQuickWrenchPage() {
           recharge_added:         false,
           part_number: '', quantity: 1, unit_cost: 0,
           amount: 0, amount_max: 0,
-        },
-        ...buildRepairLines(),
-        ...(includeDiagFee && dest === 'work_order' ? [DIAG_FEE_LINE()] : []),
+        }]),
+        ...(hasDiag ? buildRepairLines() : []),
+        ...typed,
+        ...(hasDiag && includeDiagFee && dest === 'work_order' ? [DIAG_FEE_LINE()] : []),
       ],
     }
     pushPrefill(prefill, dest)
   }
 
   function pushTruckTo(dest: WorkflowDest) {
-    if (truckAnalysis === null) return
+    // A diagnosis, typed jobs, or both. Typed jobs alone carry no diagnosis line and no fee.
+    const typed = typedLines('truck')
+    if (truckAnalysis === null && typed.length === 0) return
+    const hasDiag = truckAnalysis !== null
     const spnV      = spn.trim()
     const fmiV      = fmi.trim()
     const codeLabel = [spnV && `SPN ${spnV}`, fmiV && `FMI ${fmiV}`].filter(Boolean).join(' ') || 'Diagnostic'
     const vehicle   = [vehicleYear, vehicleMake, vehicleModel].map(v => v.trim()).filter(Boolean).join(' ')
 
     const prefill = {
-      complaint:         `${truckBrand} ${engineModel} — ${codeLabel}`,
+      complaint:         hasDiag
+        ? `${truckBrand} ${engineModel} — ${codeLabel}`
+        : `${[vehicle, [truckBrand, engineModel].filter(Boolean).join(' ')].filter(Boolean).join(', ')} — ${typed.map(l => l.description).join('; ')}`,
       diagnosis:         '',
       notes: [
         vehicle      ? `Vehicle: ${vehicle}`      : null,
@@ -2153,10 +2396,10 @@ export default function HDQuickWrenchPage() {
       // The customer only: a unit picked above is a reefer unit, and this hand-off's
       // unit fields are the ENGINE's.
       ...customerHandoff(qwCustomer, null, ''),
-      service_type:      'Truck Engine Diagnostic',
-      ...diagFeeFields(dest),
+      service_type:      hasDiag ? 'Truck Engine Diagnostic' : 'Truck Repair',
+      ...diagFeeFields(dest, hasDiag),
       lineItems: [
-        {
+        ...(truckAnalysis === null ? [] : [{
           id:                     crypto.randomUUID(),
           type:                   'labor' as const,
           description:            `Truck Engine Diagnostic & Repair — ${truckBrand} ${engineModel} ${codeLabel}`,
@@ -2167,9 +2410,10 @@ export default function HDQuickWrenchPage() {
           recharge_added:         false,
           part_number: '', quantity: 1, unit_cost: 0,
           amount: 0, amount_max: 0,
-        },
-        ...buildRepairLines(),
-        ...(includeDiagFee && dest === 'work_order' ? [DIAG_FEE_LINE()] : []),
+        }]),
+        ...(hasDiag ? buildRepairLines() : []),
+        ...typed,
+        ...(hasDiag && includeDiagFee && dest === 'work_order' ? [DIAG_FEE_LINE()] : []),
       ],
     }
     pushPrefill(prefill, dest)
@@ -3493,6 +3737,19 @@ export default function HDQuickWrenchPage() {
                 <WorkflowActions onPush={pushReeferTo} />
               </div>
             )}
+
+            <TypedJobsPanel
+              equipment="reefer"
+              context={[manufacturer, model, unitType ? `(${unitType})` : '', serialNumber.trim() ? `serial ${serialNumber.trim()}` : ''].filter(Boolean).join(' ')}
+              blocked={model ? null : 'Pick the unit model above first - the job is answered for that unit.'}
+                jobs={typedJobs}
+                laborRate={laborRate}
+                onAdd={job => addTypedJob('reefer', job)}
+                onRemove={removeTypedJob}
+                onRetry={retryTypedJob}
+                onHours={setTypedHours}
+                onCreateQuote={() => pushReeferTo('quote')}
+            />
           </>
         )}
 
@@ -3817,6 +4074,19 @@ export default function HDQuickWrenchPage() {
               </div>
             )}
 
+            <TypedJobsPanel
+              equipment="truck"
+              context={[[vehicleYear, vehicleMake, vehicleModel].map(v => v.trim()).filter(Boolean).join(' '), engineModel ? `${truckBrand} ${engineModel}` : ''].filter(Boolean).join(', ')}
+              blocked={[vehicleYear, vehicleMake, vehicleModel].some(v => v.trim()) || engineModel ? null : 'Enter the truck (year, make, model) or pick the engine above first - the job is answered for that truck.'}
+                jobs={typedJobs}
+                laborRate={laborRate}
+                onAdd={job => addTypedJob('truck', job)}
+                onRemove={removeTypedJob}
+                onRetry={retryTypedJob}
+                onHours={setTypedHours}
+                onCreateQuote={() => pushTruckTo('quote')}
+            />
+
             {truckAnalysis !== null && (
               <div className="rounded-xl overflow-hidden" style={{ border: '1px solid var(--hd-border)' }}>
                 <div className="px-5 py-3" style={{ background: 'var(--hd-sunken)', borderBottom: '1px solid var(--hd-border)' }}>
@@ -3996,7 +4266,32 @@ export default function HDQuickWrenchPage() {
             TRAILER SYSTEMS TAB
         ══════════════════════════════════════════════════════════════════════ */}
         {activeTab === 'trailer' && (
+          <div className="space-y-5">
           <TrailerSystemsPanel initialQuery={trailerQuery} />
+          <TypedJobsPanel
+            equipment="trailer"
+            context={['TRAILER', [trailerYear, trailerMake, trailerModel].map(v => v.trim()).filter(Boolean).join(' '), trailerVin.trim() ? `VIN ${trailerVin.trim().toUpperCase()}` : ''].filter(Boolean).join(', ')}
+            blocked={null}
+              jobs={typedJobs}
+              laborRate={laborRate}
+              onAdd={job => addTypedJob('trailer', job)}
+              onRemove={removeTypedJob}
+              onRetry={retryTypedJob}
+              onHours={setTypedHours}
+              onCreateQuote={() => pushTrailerTo('quote')}
+          >
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-2">
+                <input aria-label="Trailer year" value={trailerYear} onChange={e => setTrailerYear(e.target.value)} placeholder="Year" inputMode="numeric" maxLength={4}
+                  className="rounded-lg px-3 py-2 text-sm" style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)', color: 'var(--hd-text)' }} />
+                <input aria-label="Trailer make" value={trailerMake} onChange={e => setTrailerMake(e.target.value)} placeholder="Make (e.g. Utility)"
+                  className="rounded-lg px-3 py-2 text-sm" style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)', color: 'var(--hd-text)' }} />
+                <input aria-label="Trailer model" value={trailerModel} onChange={e => setTrailerModel(e.target.value)} placeholder="Model (e.g. 3000R)"
+                  className="rounded-lg px-3 py-2 text-sm" style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)', color: 'var(--hd-text)' }} />
+                <input aria-label="Trailer VIN" value={trailerVin} onChange={e => setTrailerVin(e.target.value)} placeholder="VIN" maxLength={17}
+                  className="rounded-lg px-3 py-2 text-sm" style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)', color: 'var(--hd-text)' }} />
+            </div>
+          </TypedJobsPanel>
+          </div>
         )}
 
         {/* ══════════════════════════════════════════════════════════════════════

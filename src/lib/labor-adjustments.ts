@@ -19,6 +19,14 @@
 // time: whatever reads this later must apply the allowlist of real accounts, as that rule
 // requires - this only makes sure the data exists.
 //
+// HD (Dec 19, 2026). The same table records HD quote lines (api/hd/quotes, POST and
+// PUT). Migration 201 adds the UNIT: equipment_type (reefer|truck|trailer), unit_number,
+// serial_number, unit_id, unit_manufacturer, unit_model - a labor time is close to
+// worthless without knowing whether it was a Vector or an X2. vehicle_* stay the TRUCK
+// (the one a reefer is mounted on). Before 201 is applied the row is written without the
+// unit and the result says so. An HD line already recorded for that quote is not written
+// again on a later save (no update policy: a record is a record).
+//
 // BEST EFFORT. A failure here (the table missing before 200 is applied, anything) never
 // fails the save it rides on. It is logged and reported in the save's response.
 
@@ -31,12 +39,26 @@ export const LABOR_ADJUSTMENT_EXCLUDED_USERS: ReadonlySet<string> = new Set([
 ])
 
 export interface AdjustmentJob {
-  /** The line's key on the document (QuickWrench job key). */
+  /** The line's key on the document (QuickWrench job key, HD line id). */
   key?:            string | null
   description:     string
   billed_hours:    number
   labor_estimate:  LaborEstimate | null | undefined
+  /** HD: the machine this line was on (migration 201). */
+  equipment_type?: 'reefer' | 'truck' | 'trailer' | null
 }
+
+/** HD: the unit a job was on (migration 201). Every field optional. */
+export interface AdjustmentUnit {
+  unit_id?:           string | null
+  unit_number?:       string | null
+  serial_number?:     string | null
+  unit_manufacturer?: string | null
+  unit_model?:        string | null
+}
+
+/** The columns migration 201 adds. */
+export const MIGRATION_201_COLUMNS = ['equipment_type', 'unit_number', 'serial_number', 'unit_id', 'unit_manufacturer', 'unit_model'] as const
 
 export interface AdjustmentContext {
   userId:        string
@@ -51,6 +73,10 @@ export interface AdjustmentContext {
     engine?: string | null
     vin?:    string | null
   } | null
+  /** HD only. When present, every row carries the 201 unit columns. */
+  unit?: AdjustmentUnit | null
+  /** Line keys already recorded for this document: not written again. */
+  existingKeys?: ReadonlySet<string>
 }
 
 export interface LaborAdjustmentRow {
@@ -70,6 +96,13 @@ export interface LaborAdjustmentRow {
   ai_high:         number
   ai_suggested:    number
   billed_hours:    number
+  // Migration 201 - HD rows only.
+  equipment_type?:    string | null
+  unit_number?:       string | null
+  serial_number?:     string | null
+  unit_id?:           string | null
+  unit_manufacturer?: string | null
+  unit_model?:        string | null
 }
 
 export type AdjustmentPlan =
@@ -95,7 +128,9 @@ export function planLaborAdjustments(jobs: AdjustmentJob[], ctx: AdjustmentConte
     return { rows: [], overrides: overridden.length, skipped: 'excluded account' }
   }
   const v = ctx.vehicle ?? {}
-  const rows = overridden.map(j => {
+  const u = ctx.unit ?? null
+  const fresh = overridden.filter(j => !(j.key && ctx.existingKeys?.has(String(j.key))))
+  const rows = fresh.map(j => {
     const e = j.labor_estimate as LaborEstimate
     return {
       user_id:         ctx.userId,
@@ -114,6 +149,14 @@ export function planLaborAdjustments(jobs: AdjustmentJob[], ctx: AdjustmentConte
       ai_high:         r2(e.high),
       ai_suggested:    r2(e.suggested),
       billed_hours:    r2(Number(j.billed_hours)),
+      ...(u ? {
+        equipment_type:    j.equipment_type ?? null,
+        unit_number:       txt(u.unit_number),
+        serial_number:     txt(u.serial_number),
+        unit_id:           txt(u.unit_id),
+        unit_manufacturer: txt(u.unit_manufacturer),
+        unit_model:        txt(u.unit_model),
+      } : {}),
     }
   })
   return { rows, overrides: overridden.length, skipped: null }
@@ -134,7 +177,17 @@ export async function recordLaborAdjustments(
   if (plan.skipped) return { overrides: plan.overrides, recorded: 0, skipped: plan.skipped }
   if (plan.rows.length === 0) return { overrides: 0, recorded: 0, skipped: null }
   try {
-    const { error } = await supabase.from('labor_adjustments').insert(plan.rows)
+    let { error } = await supabase.from('labor_adjustments').insert(plan.rows)
+    // Migration 201 not applied: write the row without the unit, and say so.
+    if (error && isMissing201Column(error.message)) {
+      const bare = plan.rows.map(r => {
+        const o = { ...r } as Record<string, unknown>
+        for (const c of MIGRATION_201_COLUMNS) delete o[c]
+        return o
+      })
+      ;({ error } = await supabase.from('labor_adjustments').insert(bare))
+      if (!error) return { overrides: plan.overrides, recorded: bare.length, skipped: 'migration 201 not applied - unit not recorded' }
+    }
     if (error) {
       const missing = /labor_adjustments/i.test(error.message) &&
         /does not exist|could not find|schema cache/i.test(error.message)
@@ -147,4 +200,10 @@ export async function recordLaborAdjustments(
     console.warn('[labor-adjustments] not recorded:', msg)
     return { overrides: plan.overrides, recorded: 0, skipped: 'write failed', error: msg }
   }
+}
+
+/** True when a write failed only because migration 201's unit columns are missing. */
+export function isMissing201Column(message: string | null | undefined): boolean {
+  const m = String(message ?? '')
+  return MIGRATION_201_COLUMNS.some(c => m.includes(c)) && /does not exist|could not find|schema cache/i.test(m)
 }

@@ -8,6 +8,10 @@ import { formatDiagnostic } from '@/lib/gemini/formatter'
 import { detectsHazard } from '@/lib/gemini/hazard'
 import { sendNewCacheAlert } from '@/lib/email-alerts'
 import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
+// Dec 19, 2026: torque only - the published figure or the service manual (Brock's wording).
+import { HD_TORQUE_RULE } from '@/lib/hd/torque-rule'
+import { cleanTypedJob } from '@/lib/hd/typed-job'
+import { typedJobDirective, typedJobSearchDirective, TYPED_JOB_FORMAT_NOTE } from '@/lib/hd/typed-job-prompts'
 import { type TKSeverity, type TKAlarmEntry, TK_ALARM_CODES, TK_DSR_ALARM_CODES, TK_DISCLAIMER, CARRIER_ALARM_CODES, CARRIER_PRETRIP_CODES } from '@/lib/hd/alarm-codes'
 
 // ─── Alarm → Parts Category Mapping ──────────────────────────────────────────
@@ -579,6 +583,8 @@ Road call fee: 0.5 to 1.0 hour
 
 NEVER STATE A LABOR RATE OR A DOLLAR AMOUNT FOR LABOR, DIAGNOSTIC OR ROAD CALL TIME. Give hours only. You do not know this shop's rate; the app prices the hours at the shop's own labor rate from its settings.
 
+${HD_TORQUE_RULE}
+
 CROSS-REFERENCES - THE RULE:
 A cross-reference is a part number issued by the company that MANUFACTURES the part - for example WIX, Fleetguard, Donaldson, Baldwin, Woodward, Facet, Carrier, Delco. A reseller's SKU is NOT a cross-reference: "FridayParts 42-0100" is the OEM number with a seller's name on it, and "TES 10-42-100" is a shelf number. Never name a reseller, retailer or marketplace (FridayParts, TES, Diselmart, eBay, NAPA, Carquest, AutoZone, O'Reilly, RockAuto or any other) and never print their numbers. If you cannot tell whether a name is a manufacturer or a seller, leave it out.
 
@@ -1112,6 +1118,8 @@ export async function POST(req: NextRequest) {
     // electrical fields
     topic?: string
     question?: string
+    // typed job (lib/hd/typed-job) - the job being performed, in plain words
+    job?: string
   }
   try {
     body = await req.json()
@@ -1186,6 +1194,58 @@ export async function POST(req: NextRequest) {
   if (!manufacturer || !model) {
     return NextResponse.json({ error: 'manufacturer and model required' }, { status: 400 })
   }
+
+  // ── Typed job (lib/hd/typed-job) ────────────────────────────────────────────
+  // The job being performed, in plain words, answered under the SAME reefer
+  // SYSTEM_PROMPT as a diagnosis - every safety rule intact - with the job added to
+  // the user turn. The same formatter, the same Haiku fallback, the same cross-
+  // reference filter. No alarm-code lookup and no cache: the answer depends on the
+  // words typed. The page renders it through AnalysisCard -> safetyBlocksFor.
+  const typedJob = cleanTypedJob(body.job)
+  if (typedJob) {
+    const jobPrompt = [
+      buildUserPrompt({
+        manufacturer, model, unitType, allCodes: [], symptom: '', serialNumber: body.serialNumber,
+        displayMessage: '', alarmSources: [], alarmPattern: null,
+      }),
+      '',
+      typedJobDirective('reefer', typedJob),
+    ].join('\n')
+    let jobText = ''
+    try {
+      const { text: raw } = await generateDiagnostic(jobPrompt, `${typedJobSearchDirective('reefer')}\n\n${SYSTEM_PROMPT}`)
+      if (raw.trim()) {
+        jobText = (await formatDiagnostic(raw, { manufacturer, model, jobNote: TYPED_JOB_FORMAT_NOTE })).trim()
+      }
+    } catch (gemErr) {
+      console.error('[hd/quickwrench] typed job: Gemini failed - trying Haiku', gemErr)
+    }
+    if (!jobText && apiKey) {
+      try {
+        const client = new Anthropic({ apiKey })
+        const msg = await client.messages.create(
+          { model: 'claude-haiku-4-5-20251001', max_tokens: 1500, system: SYSTEM_PROMPT, messages: [{ role: 'user', content: jobPrompt }] },
+          { timeout: 18_000, maxRetries: 0 },
+        )
+        jobText = msg.content.filter(b => b.type === 'text').map(b => (b as Anthropic.TextBlock).text).join('\n').trim()
+      } catch (err) {
+        console.error('[hd/quickwrench] typed job: Haiku fallback failed', err)
+      }
+    }
+    if (!jobText) {
+      return NextResponse.json({ error: 'That job could not be answered right now. Try again.' }, { status: 502 })
+    }
+    return NextResponse.json({
+      analysis:      filterCrossReferences(jobText).text,
+      job:           typedJob,
+      equipment:     'reefer',
+      tk_sources:    [],
+      alarm_pattern: null,
+      disclaimer:    manufacturer === 'Carrier Transicold' ? CARRIER_DISCLAIMER : TK_DISCLAIMER,
+      code_status:   'ai',
+    })
+  }
+
   if (!alarmCode && !symptom) {
     return NextResponse.json({ error: 'alarmCode or symptom required' }, { status: 400 })
   }

@@ -85,6 +85,9 @@ interface LineItem {
   /** The AI's stated range these hours started from (QuickWrench): the line reads
    *  ESTIMATED. Stored in the quote's line_items JSONB; never in the customer's copy. */
   labor_estimate?: LaborEstimate
+  /** HD QuickWrench typed job: the machine it was on (lib/hd/typed-job). Shop only;
+   *  recorded with an override of the AI's hours (migration 201). */
+  equipment_type?: 'reefer' | 'truck' | 'trailer'
   /** The line's comment / procedure (migration 197). Shop and invoice only: the quote
    *  approval page's allowlist never carries it. */
   detail?: string
@@ -534,6 +537,9 @@ export default function QuoteForm({ initial = null, savedQwFix = null }: {
           mobile_hours: number; mobile_hours_max: number
           /** The AI's stated range behind the hours (HD QuickWrench, lib/labor-estimate). */
           labor_estimate?: unknown
+          /** A typed job's machine and its repair procedure (lib/hd/typed-job). */
+          equipment_type?: unknown
+          detail?: unknown
         }>
       }
       // QuickWrench sends the tech's configured rate. A hand-off without one (the
@@ -607,6 +613,9 @@ export default function QuoteForm({ initial = null, savedQwFix = null }: {
             amount:     parseFloat((li.mobile_hours     * rate).toFixed(2)),
             amount_max: parseFloat((li.mobile_hours_max * rate).toFixed(2)),
             ...(estimate ? { labor_estimate: estimate } : {}),
+            ...(li.equipment_type === 'reefer' || li.equipment_type === 'truck' || li.equipment_type === 'trailer'
+              ? { equipment_type: li.equipment_type } : {}),
+            ...(typeof li.detail === 'string' && li.detail.trim() ? { detail: li.detail.trim() } : {}),
           }
         }))
       }
