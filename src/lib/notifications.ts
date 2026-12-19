@@ -16,6 +16,7 @@ import { formatDate, formatTime } from './scheduler'
 import { getContactSuppression } from '@/lib/customer-contact'
 import { money } from '@/lib/format'
 import { checkSmsAllowed, recordSmsSend, blockNumber } from '@/lib/sms/guard'
+import { senderFrom } from '@/lib/email-from'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -183,12 +184,15 @@ async function sendEmail(
   to: string,
   subject: string,
   text: string,
+  /** The subscriber's business name when the mail goes to their CUSTOMER; omitted for mail to the subscriber. */
+  businessName?: string | null,
 ): Promise<{ success: boolean; id?: string; error?: string }> {
   const host = process.env.SMTP_HOST
   const port = Number(process.env.SMTP_PORT ?? 587)
   const user = process.env.SMTP_USER
   const pass = process.env.SMTP_PASS
-  const from = process.env.SMTP_FROM ?? user ?? 'notifications@nationalwrenchindex.com'
+  const base = process.env.SMTP_FROM ?? user ?? 'notifications@nationalwrenchindex.com'
+  const from = businessName === undefined ? base : senderFrom(businessName, base)
 
   if (!host || !user || !pass) {
     console.warn('[NWI/Email] SMTP credentials not configured — skipping')
@@ -390,7 +394,8 @@ export async function dispatchNotification({
 
   if (emailReason === null) {
     const email = c!.email as string
-    const r = await sendEmail(email, subject, message)
+    // To the CUSTOMER: the shop name in From (lib/email-from); a stand-in never is.
+    const r = await sendEmail(email, subject, message, ctx.business_name)
     result.email = r
     await log(supabase, {
       user_id: userId, job_id: jobId, customer_id: customerId,
@@ -541,7 +546,8 @@ export async function dispatchNotificationFor({
 
   if (emailReason === null) {
     const email = customer!.email as string
-    const r = await sendEmail(email, subject, message)
+    // To the CUSTOMER: the shop name in From (lib/email-from); a stand-in never is.
+    const r = await sendEmail(email, subject, message, ctx.business_name)
     result.email = r
     await log(supabase, {
       user_id: userId, customer_id: customerId ?? undefined,

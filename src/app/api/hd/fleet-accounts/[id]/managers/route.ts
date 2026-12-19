@@ -19,6 +19,7 @@
 
 import { NextResponse, type NextRequest } from 'next/server'
 import { Resend } from 'resend'
+import { cleanEmailName, senderFrom } from '@/lib/email-from'
 import type { User } from '@supabase/supabase-js'
 import { createClient } from '@/lib/supabase/server'
 import { createServiceClient } from '@/lib/supabase/service'
@@ -31,10 +32,12 @@ export const dynamic = 'force-dynamic'
 // own address on the same Resend-verified domain, and a display name that says what it
 // is: "<Shop> Fleet Records <records@nationalwrenchindex.com>".
 const FROM_ADDRESS = process.env.FLEET_ACCESS_FROM_EMAIL ?? 'records@nationalwrenchindex.com'
-function inviteFrom(shopName: string): string {
-  // A display name may not carry quotes, angle brackets or line breaks.
-  const name = `${shopName.replace(/["<>\r\n\\]/g, '').trim() || 'Your service shop'} Fleet Records`.slice(0, 70)
-  return `"${name}" <${FROM_ADDRESS}>`
+/** "<Shop> Fleet Records <records@...>" through lib/email-from (Dec 19, 2026): sanitized the
+ *  one way every customer email is, never cut, and the bare address when the shop has set
+ *  no name - never "Your service shop" in a From header. */
+function inviteFrom(businessName: string | null): string {
+  const name = cleanEmailName(businessName)
+  return senderFrom(name ? `${name} Fleet Records` : null, FROM_ADDRESS)
 }
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -48,7 +51,7 @@ function esc(s: string): string {
   return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] ?? c))
 }
 
-type Gate = { ok: true; userId: string; fleetName: string; shopName: string } | { ok: false; res: NextResponse }
+type Gate = { ok: true; userId: string; fleetName: string; shopName: string; businessName: string | null } | { ok: false; res: NextResponse }
 
 async function gate(fleetAccountId: string): Promise<Gate> {
   const supabase = await createClient()
@@ -61,7 +64,7 @@ async function gate(fleetAccountId: string): Promise<Gate> {
     .eq('id', fleetAccountId).eq('user_id', user.id).maybeSingle()
   if (!acct) return { ok: false, res: NextResponse.json({ error: 'Fleet account not found.' }, { status: 404 }) }
   const { data: prof } = await supabase.from('profiles').select('business_name').eq('id', user.id).maybeSingle()
-  return { ok: true, userId: user.id, fleetName: String(acct.fleet_name ?? ''), shopName: String(prof?.business_name ?? 'Your service shop') }
+  return { ok: true, userId: user.id, fleetName: String(acct.fleet_name ?? ''), shopName: String(prof?.business_name ?? 'Your service shop'), businessName: (prof?.business_name as string | null | undefined) ?? null }
 }
 
 /** Every auth user holding a grant on this account. Paged: GoTrue lists at most 1,000 a page. */
@@ -146,7 +149,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   } else {
     try {
       const r = await new Resend(process.env.RESEND_API_KEY).emails.send({
-        from: inviteFrom(g.shopName), to: email,
+        from: inviteFrom(g.businessName), to: email,
         subject: `Your fleet records login from ${g.shopName}`,
         html: `<div style="font-family:sans-serif;max-width:520px;margin:0 auto;padding:24px;color:#111">
           <h2 style="margin:0 0 12px">${esc(g.fleetName)}</h2>

@@ -62,12 +62,14 @@ async function sendEmail(
   to: string,
   subject: string,
   text: string,
+  businessName: string | null | undefined,
 ): Promise<{ success: boolean; error?: string }> {
   const host = process.env.SMTP_HOST
   const port = Number(process.env.SMTP_PORT ?? 587)
   const user = process.env.SMTP_USER
   const pass = process.env.SMTP_PASS
-  const from = process.env.SMTP_FROM ?? user ?? 'notifications@nationalwrenchindex.com'
+  // The customer sees the shop's name in From (lib/email-from, Dec 19, 2026).
+  const from = senderFrom(businessName, process.env.SMTP_FROM ?? user ?? 'notifications@nationalwrenchindex.com')
   if (!host || !user || !pass) return { success: false, error: 'SMTP not configured' }
 
   try {
@@ -81,6 +83,7 @@ async function sendEmail(
 }
 
 import { checkSmsAllowed, recordSmsSend } from '@/lib/sms/guard'
+import { senderFrom } from '@/lib/email-from'
 
 export async function POST(
   req: Request,
@@ -214,7 +217,7 @@ export async function POST(
       `${techName}`,
       `${bizName}`,
     ].join('\n')
-    const r     = await sendEmail(email, subject, text)
+    const r     = await sendEmail(email, subject, text, (profile as { business_name?: string | null } | null)?.business_name)
     emailSent   = r.success
     emailError  = r.error
   }
