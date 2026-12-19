@@ -9,8 +9,19 @@
 // THE CUSTOMER (fleet account)
 //   * The document's own fleet_account_id wins, after an ownership check.
 //   * Otherwise the typed business name (company_name, else customer_name) is matched on
-//     THIS shop's accounts: trimmed, case-insensitive, internal spaces collapsed. One
-//     match links it. Two or more link nothing and say so - never a guess.
+//     THIS shop's accounts by normName: trimmed, case-insensitive, internal spaces
+//     collapsed, and (Dec 19, 2026) PUNCTUATION ignored - . , and both apostrophes are
+//     dropped ("J.B.'s Fleet" = "JBs Fleet"), - & / read as a space ("Smith-Jones" =
+//     "Smith Jones"). Business suffixes are NOT stripped: "ABC Transport" and "ABC
+//     Transport LLC" stay two customers. One match links it. Two or more link nothing
+//     and say so - never a guess. SIDE EFFECT: two accounts that differed only in
+//     punctuation ("ABC Inc." and "ABC Inc") now BOTH match, so a document typed with
+//     either name gets the ambiguous notice instead of linking - the tech picks.
+//   * The calendar booking form (HDCalendarClient) sends fleet_account_id from its
+//     customer picker, which wins over any name (lib/hd/booking-picker).
+//   * A unit moves to another customer only by api/hd/fleet-units/[id]/transfer, which
+//     changes hd_units.fleet_account_id and nothing else; documents keep the account they
+//     were saved with.
 //   * No match: the account is created, with the contact the document carries - the same
 //     columns the "+ Fleet Account" form on /hd/fleet-accounts writes.
 //
@@ -69,8 +80,14 @@ export const UNIT_SERIAL_TAKEN_NOTICE =
   'A unit with this serial is already saved under another customer. Pick the unit yourself.'
 
 const s = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '')
-/** Business names compared trimmed, case-insensitive, internal spaces collapsed. */
-export const normName = (v: unknown): string => s(v).toLowerCase().replace(/\s+/g, ' ')
+/** Business names compared trimmed, case-insensitive, internal spaces collapsed, and
+ *  punctuation ignored: . , ' and the curly apostrophe dropped; - & / read as a space.
+ *  Business suffixes (Inc, LLC, Co) are NOT stripped - Brock's call, Dec 19, 2026. */
+export const normName = (v: unknown): string =>
+  s(v).toLowerCase().replace(/[.,'\u2019]/g, '').replace(/[-&/]/g, ' ').replace(/\s+/g, ' ').trim()
+/** Unit numbers: trimmed, case-insensitive, spaces collapsed - punctuation KEPT. A
+ *  "12-A" and a "12A" can be two trailers; unchanged from before the name rule. */
+export const normUnitNumber = (v: unknown): string => s(v).toLowerCase().replace(/\s+/g, ' ')
 const isSerialUniqueViolation = (e: { code?: string; message?: string } | null) =>
   !!e && (e.code === '23505' || /duplicate key/i.test(e.message ?? '')) && /serial/i.test(e.message ?? '')
 
@@ -118,7 +135,7 @@ async function resolveUnit(supabase: SupabaseClient, userId: string, fleetId: st
       .eq('user_id', userId).eq('fleet_account_id', fleetId).order('id').range(from, to))
 
   // By unit number on this customer: the fleet's own number for the machine.
-  const byNumber = view.number ? units.filter(u => normName(u.unit_number) === normName(view.number)) : []
+  const byNumber = view.number ? units.filter(u => normUnitNumber(u.unit_number) === normUnitNumber(view.number)) : []
   // By serial on this customer - only with the model agreeing (3f64cca1's rule, unchanged).
   const bySerialRaw = view.serial ? units.filter(u => normSerial(u.serial_number) === normSerial(view.serial)) : []
   const serialRule = view.serial ? matchUnitBySerialAndModel(units, view.serial, view.model) : null

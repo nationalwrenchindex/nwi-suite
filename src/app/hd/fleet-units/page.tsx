@@ -9,6 +9,8 @@ import {
 } from '@/app/api/hd/fleet-units/serials'
 import { getEquipmentCategories } from '@/lib/hd/equipment-categories'
 import FleetUnitList from './FleetUnitList'
+import MoveUnitControl from './MoveUnitControl'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { tint } from '@/lib/hd/text-tone'
 import { onReeferSurface } from '@/lib/reefer-surface'
 import { isReeferCategoryName } from '@/lib/reefer-standalone'
@@ -69,6 +71,12 @@ export default async function FleetUnitsPage({
     editUnit = data ?? null
   }
   const isEdit   = !!editUnit
+  // The shop's customers, for MOVE TO ANOTHER CUSTOMER on the edit form only. Paged:
+  // PostgREST returns at most 1,000 rows.
+  const moveAccounts = isEdit
+    ? (await fetchAllRows<{ id: string; fleet_name: string | null }>((from, to) =>
+        supabase.from('hd_fleet_accounts').select('id, fleet_name').eq('user_id', user.id).order('fleet_name').order('id').range(from, to)))
+    : []
   const showForm = params.new === '1' || isEdit
 
   // Duplicate serial: saveUnit redirects with the serial that clashed and the id of the
@@ -492,6 +500,9 @@ export default async function FleetUnitsPage({
             </Link>
           </div>
         </form>
+      )}
+      {isEdit && editId && (
+        <MoveUnitControl unitId={editId} currentAccountId={(editUnit?.fleet_account_id as string | null | undefined) ?? null} accounts={moveAccounts} />
       )}
 
       {/* key: a fleet-account change is a URL navigation, not a remount, so without
