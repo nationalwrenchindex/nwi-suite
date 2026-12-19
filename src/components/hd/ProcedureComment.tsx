@@ -67,9 +67,15 @@ export default function ProcedureComment({
   )
 }
 
-/** The free-text write-up below a job (or below a quote's lines). */
+/** The free-text write-up below a job (or below a quote's lines).
+ *
+ *  With `fix` given (the HD work order, Dec 19, 2026), the box carries the job's ONE
+ *  QuickWrench control. Ticking it APPENDS the COMMON FIX to what is written - it never
+ *  replaces it, and a fix already there is not added twice. Unticking takes it back out
+ *  only while it is still there word for word (withoutFix), so edited text is never wiped.
+ *  Without `fix` (the quote form) the box is exactly as before. */
 export function WorkPerformedBox({
-  value, onChange, disabled = false, tone, label, testId,
+  value, onChange, disabled = false, tone, label, testId, fix, fixSource,
 }: {
   value: string
   onChange: (v: string) => void
@@ -77,8 +83,35 @@ export function WorkPerformedBox({
   tone: 'paper' | 'hd'
   label: string
   testId?: string
+  /** The QuickWrench COMMON FIX for this job: null shows the control disabled, saying
+   *  why; undefined leaves the control off entirely. */
+  fix?: string | null
+  fixSource?: string | null
 }) {
   const paper = tone === 'paper'
+  const [ticked, setTicked] = useState(false)
+  const muted = paper ? 'var(--paper-muted)' : 'var(--hd-text-muted)'
+  function toggle(on: boolean) {
+    if (!fix) return
+    setTicked(on)
+    onChange(on ? withFix(value, fix) : withoutFix(value, fix))
+  }
+  const control = fix === undefined ? null : (
+    <label className="flex items-center gap-2 text-xs mt-1 select-none" style={{ color: fix ? (paper ? 'var(--paper-text)' : 'var(--hd-text)') : muted }}
+      title={fix ? undefined : 'No QuickWrench result with a Common Fix for this job.'}>
+      <input
+        type="checkbox" checked={ticked} disabled={disabled || !fix}
+        onChange={e => toggle(e.target.checked)}
+        data-testid={testId ? `${testId}-qw` : undefined}
+      />
+      <span>
+        Add QuickWrench common fix
+        {fix
+          ? (fixSource ? <span style={{ color: muted }}> ({fixSource})</span> : null)
+          : <span style={{ color: muted }}> - no QuickWrench result to pull</span>}
+      </span>
+    </label>
+  )
   return (
     <div className="mt-2">
       <label className="block text-[11px] font-semibold uppercase tracking-wide mb-1"
@@ -98,6 +131,7 @@ export function WorkPerformedBox({
           resize: 'vertical',
         }}
       />
+      {control}
     </div>
   )
 }
