@@ -70,10 +70,17 @@ async function cleanup(): Promise<void> {
   for (const r of await rest(`hd_work_orders?select=id&user_id=eq.${OWNER}&customer_name=like.*${TAG}*`)) made.hd_work_orders.add(String(r.id))
   for (const r of await rest(`hd_invoices?select=id&user_id=eq.${OWNER}&customer_name=like.*${TAG}*`)) made.hd_invoices.add(String(r.id))
   const order = ['invoices', 'work_orders', 'quotes', 'vehicles', 'customers', 'hd_invoices', 'hd_work_orders', 'hd_quotes']
-  for (const t of order) for (const id of made[t]) await fetch(`${SUPA}/rest/v1/${t}?id=eq.${id}`, { method: 'DELETE', headers: SVC_H })
+  const why: string[] = []
+  // A converted quote points at its invoice: unlink first, or the invoice cannot go.
+  for (const id of made.quotes) await patch('quotes', id, { converted_invoice_id: null }).catch(e => why.push(String(e)))
+  for (const id of made.hd_work_orders) await fetch(`${SUPA}/rest/v1/hd_work_order_line_items?work_order_id=eq.${id}`, { method: 'DELETE', headers: SVC_H })
+  for (const t of order) for (const id of made[t]) {
+    const r = await fetch(`${SUPA}/rest/v1/${t}?id=eq.${id}`, { method: 'DELETE', headers: SVC_H })
+    if (!r.ok) why.push(`${t} ${id}: ${(await r.text()).slice(0, 160)}`)
+  }
   let left = 0
   for (const t of order) { const ids = [...made[t]]; if (ids.length) left += (await rest(`${t}?select=id&id=in.(${ids.join(',')})`)).length }
-  record('every row this run created is deleted', left === 0, `${left} left`)
+  record('every row this run created is deleted', left === 0, `${left} left ${why.join(' | ')}`)
 }
 
 const STRIP = ['id', 'created_at', 'updated_at', 'public_token', 'converted_invoice_id', 'source_quote_id', 'source_work_order_id',
@@ -203,6 +210,13 @@ async function hd(): Promise<void> {
   record('HD Q->WO: the work order carries the engine and its info',
     wrow?.truck_engine === '14.8L 6-cyl Diesel DD15' && wrow?.truck_engine_info === AFM, `-> ${tw.status} ${tw.json.error ?? ''}`)
   if (!woId) return
+  // The work order's lines are their own rows: one REAL labor line of the smoke account,
+  // copied (labor only, so no stock moves).
+  const realLine = await one(`hd_work_order_line_items?select=*,hd_work_orders!inner(user_id)&hd_work_orders.user_id=eq.${OWNER}&type=eq.labor&unit_price=gt.0&limit=1`)
+  if (!realLine) throw new Error('no real HD labor line on the smoke account to copy')
+  const { id: _l, hd_work_orders: _w, created_at: _c, updated_at: _u, ...line } = realLine
+  void _l; void _w; void _c; void _u
+  await insert('hd_work_order_line_items', { ...line, work_order_id: woId, job_id: null, repair_item_id: null })
   const wpage = await html(`/hd/work-orders/${woId}`)
   record('HD work order screen: Engine row with the AFM/DOD flag', wpage.includes('14.8L 6-cyl Diesel DD15 - cylinder deactivation (AFM/DOD)'))
 
