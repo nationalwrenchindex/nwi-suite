@@ -49,7 +49,7 @@ export async function findDuplicateCustomer(
     const { data } = await supabase
       .from('customers')
       .select('id')
-      .eq('user_id', userId)
+      .eq('user_id', userId).is('retired_at', null)
       .ilike('email', pattern)
       .limit(1)
     if (data && data.length > 0) return { id: data[0].id as string, reason: 'email' }
@@ -62,7 +62,7 @@ export async function findDuplicateCustomer(
     const { data } = await supabase
       .from('customers')
       .select('id, phone')
-      .eq('user_id', userId)
+      .eq('user_id', userId).is('retired_at', null)
       .not('phone', 'is', null)
     const hit = (data ?? []).find(c => digits10(c.phone) === phone)
     if (hit) return { id: hit.id as string, reason: 'phone' }
@@ -83,7 +83,7 @@ export async function findDuplicateCustomer(
     const { data } = await supabase
       .from('customers')
       .select('id, phone, email')
-      .eq('user_id', userId)
+      .eq('user_id', userId).is('retired_at', null)
       .ilike('first_name', first.replace(/[\\%_]/g, m => `\\${m}`))
       .ilike('last_name',  last.replace(/[\\%_]/g, m => `\\${m}`))
     const hit = (data ?? []).find(c => !clean(c.phone) && !clean(c.email))

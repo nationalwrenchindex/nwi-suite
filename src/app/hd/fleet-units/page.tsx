@@ -75,7 +75,7 @@ export default async function FleetUnitsPage({
   // PostgREST returns at most 1,000 rows.
   const moveAccounts = isEdit
     ? (await fetchAllRows<{ id: string; fleet_name: string | null }>((from, to) =>
-        supabase.from('hd_fleet_accounts').select('id, fleet_name').eq('user_id', user.id).order('fleet_name').order('id').range(from, to)))
+        supabase.from('hd_fleet_accounts').select('id, fleet_name').eq('user_id', user.id).is('retired_at', null).order('fleet_name').order('id').range(from, to)))
     : []
   const showForm = params.new === '1' || isEdit
 

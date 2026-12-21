@@ -5,6 +5,8 @@ export type PaymentTerms = 'net15' | 'net30' | 'net45'
 export interface Customer {
   id: string
   user_id: string
+  /** Migration 202. Set when the customer was retired (lib/customer-removal); never cleared. */
+  retired_at?: string | null
   first_name: string
   last_name: string
   phone: string | null

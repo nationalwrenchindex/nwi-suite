@@ -72,6 +72,7 @@ export async function importUnitRows(supabase: SupabaseClient, user: { id: strin
     .from('hd_fleet_accounts')
     .select('id, fleet_name')
     .eq('user_id', user.id)
+    .is('retired_at', null) // never import onto a retired customer (lib/customer-removal)
 
   const fleetCache: Record<string, string> = {}
   for (const f of existingFleets ?? []) {

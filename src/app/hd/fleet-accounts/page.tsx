@@ -34,6 +34,9 @@ export default async function FleetAccountsPage({
       .from('hd_fleet_accounts')
       .select(FLEET_ACCOUNT_LIST_SELECT)
       .eq('user_id', user.id)
+      // Retired customers are hidden here, as in the API (lib/customer-removal); the
+      // Intel Hub's Retired filter lists them.
+      .is('retired_at', null)
       // Must match the API's ordering exactly, or the offsets the client sends
       // would page through a different sequence than this first page came from.
       .order('fleet_name')
@@ -42,7 +45,7 @@ export default async function FleetAccountsPage({
     supabase
       .from('hd_fleet_accounts')
       .select('id', { count: 'exact', head: true })
-      .eq('user_id', user.id),
+      .eq('user_id', user.id).is('retired_at', null),
   ])
 
   const rows  = (accounts ?? []) as FleetAccountListRow[]

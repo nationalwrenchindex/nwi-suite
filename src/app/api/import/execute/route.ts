@@ -90,7 +90,7 @@ export async function POST(req: Request) {
           const { data } = await supabase
             .from('customers')
             .select('id')
-            .eq('user_id', uid)
+            .eq('user_id', uid).is('retired_at', null)
             .ilike('phone', `%${normalized}%`)
             .limit(1)
             .maybeSingle()
@@ -101,7 +101,7 @@ export async function POST(req: Request) {
           const { data } = await supabase
             .from('customers')
             .select('id')
-            .eq('user_id', uid)
+            .eq('user_id', uid).is('retired_at', null)
             .ilike('email', email)
             .limit(1)
             .maybeSingle()

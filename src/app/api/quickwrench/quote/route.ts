@@ -78,7 +78,7 @@ async function resolveCustomer(
     const { data } = await supabase
       .from('customers')
       .select('id')
-      .eq('user_id', userId)
+      .eq('user_id', userId).is('retired_at', null)
       .eq('phone', phone.trim())
       .limit(1)
     if (data && data.length > 0) return data[0].id

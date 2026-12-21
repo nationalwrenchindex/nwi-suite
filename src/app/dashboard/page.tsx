@@ -347,12 +347,12 @@ export default async function DashboardPage({
     supabase
       .from('customers')
       .select('*', { count: 'exact', head: true })
-      .eq('user_id', user.id),
+      .eq('user_id', user.id).is('retired_at', null),
 
     supabase
       .from('customers')
       .select('id, first_name, last_name, phone')
-      .eq('user_id', user.id)
+      .eq('user_id', user.id).is('retired_at', null)
       .limit(200),
   ])
 

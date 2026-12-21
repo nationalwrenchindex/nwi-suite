@@ -71,6 +71,7 @@ export default async function WorkOrdersPage({
         // address comes along so picking an account can fill the service address.
         .select('id, fleet_name, address')
         .eq('user_id', user.id)
+        .is('retired_at', null) // a retired customer is off every picker (lib/customer-removal)
         .order('fleet_name')
         .order('id')
         .range(from, to),

@@ -22,6 +22,7 @@ export async function GET() {
     .from('customers')
     .select('id, first_name, last_name, phone, email')
     .eq('user_id', user.id)
+    .is('retired_at', null) // a retired customer gets no service alerts
 
   if (custErr) {
     console.error('[GET /api/alerts] customers:', custErr)

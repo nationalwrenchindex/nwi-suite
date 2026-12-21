@@ -137,7 +137,7 @@ export default function QuickWrenchCustomer({ value, onChange, unit, onUnitPicke
         if (error) throw new Error(error.message)
       } else {
         // The same name already in Intel Hub is that account - link it, never a twin.
-        const { data: same } = await supabase.from('hd_fleet_accounts').select('id').ilike('fleet_name', likeEscape(name)).limit(1)
+        const { data: same } = await supabase.from('hd_fleet_accounts').select('id').ilike('fleet_name', likeEscape(name)).is('retired_at', null).limit(1)
         if (same?.[0]?.id) {
           set({ fleetAccountId: String(same[0].id) })
           setSavedNote('Linked the fleet account already in HD Intel Hub with this name.')
