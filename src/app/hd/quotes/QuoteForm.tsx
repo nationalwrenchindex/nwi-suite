@@ -261,8 +261,13 @@ function withQuote<T extends Record<string, unknown>>(q: Record<string, unknown>
 
 // ─── Main Component ──────────────────────────────────────────────────────────
 
-export default function QuoteForm({ initial = null, savedQwFix = null }: {
+export default function QuoteForm({ initial = null, savedQwFix = null, draft = false, draftMissing = false }: {
   initial?: Record<string, unknown> | null
+  /** `initial` is a DRAFT (lib/hd/quote-draft): restore what was entered; saving it
+   *  makes it the quote. Seeded exactly as an edit is, so nothing typed is re-priced. */
+  draft?: boolean
+  /** A ?draft= link whose draft is gone (saved or discarded since). */
+  draftMissing?: boolean
   /** The COMMON FIX of the newest QuickWrench result saved on this quote (edit only). */
   savedQwFix?: { fix: string; source: string } | null
 }) {
@@ -270,6 +275,15 @@ export default function QuoteForm({ initial = null, savedQwFix = null }: {
   const editing = initial != null
   const quoteId = editing ? String(initial.id) : null
   const editingStatus = editing ? String(initial.status ?? 'draft') : null
+  // ── THE DRAFT (lib/hd/quote-draft) - the work order's C2 mechanism. Saved once a
+  // customer is typed, then on a debounce as it changes; no number until the quote is
+  // saved. A saved quote being edited is never a draft.
+  const [draftId, setDraftId]     = useState<string | null>(draft && initial ? String(initial.id) : null)
+  const [draftNote, setDraftNote] = useState<string>(draft ? 'Draft restored.' : '')
+  const draftBusy    = useRef(false)
+  const draftFinished = useRef(false)
+  const draftFirstRun = useRef(true)
+  const savedQuote   = editing && !draft
   // What THIS quote taxed, off its own breakdown. NULL for a new quote or a legacy one,
   // which then follows the shop's settings exactly as before.
   const storedTax = editing ? parseBreakdown(initial.tax_breakdown) : null
@@ -1147,6 +1161,129 @@ export default function QuoteForm({ initial = null, savedQwFix = null }: {
   }
 
   // ── Save ──
+  // THE QUOTE AS THE FORM HOLDS IT - what a save sends, and what a draft autosaves
+  // (lib/hd/quote-draft). The status is the caller's.
+  function quoteBody(): Record<string, unknown> {
+    return {
+      company_name:      form.company_name || null,
+      customer_name:     form.customer_name,
+      customer_phone:    form.customer_phone || null,
+      customer_email:    form.customer_email || null,
+      customer_id:       form.customer_id || null,
+      fleet_account_id:  form.fleet_account_id || null,
+      unit_id:           form.unit_id || null,
+      address_line1:     form.address_line1 || null,
+      address_line2:     form.address_line2 || null,
+      city:              form.city || null,
+      state:             form.state || null,
+      zip:               form.zip || null,
+      has_corp_address:  form.has_corp_address,
+      corp_address_line1: form.has_corp_address ? (form.corp_address_line1 || null) : null,
+      corp_address_line2: form.has_corp_address ? (form.corp_address_line2 || null) : null,
+      corp_city:         form.has_corp_address ? (form.corp_city || null) : null,
+      corp_state:        form.has_corp_address ? (form.corp_state || null) : null,
+      corp_zip:          form.has_corp_address ? (form.corp_zip || null) : null,
+      payment_terms:     form.payment_terms || null,
+      unit_number:       form.unit_number.trim() || null,
+      unit_manufacturer: form.unit_manufacturer || null,
+      unit_model:        form.unit_model || null,
+      unit_serial:       form.unit_serial || null,
+      unit_year:         form.unit_year || null,
+      truck_make:        form.truck_make || null,
+      truck_model:       form.truck_model || null,
+      truck_year:        form.truck_year || null,
+      vin:               form.vin || null,
+      // The readings, as typed: the route parses them and refuses one it cannot read.
+      // A new quote sends a key only when there is a reading; an edit always sends
+      // both, so clearing one records none.
+      ...(editing || form.unit_hours.trim() ? { unit_hours: form.unit_hours.trim() || null } : {}),
+      ...(editing || form.vehicle_odometer.trim() ? { vehicle_odometer: form.vehicle_odometer.trim() || null } : {}),
+      complaint:         form.complaint || null,
+      diagnosis:         form.diagnosis || null,
+      // Each line's comment trimmed; an empty one is not stored at all.
+      line_items:        lineItems.map(({ detail, ...rest }) => {
+        const d = cleanProcedure(detail)
+        return d ? { ...rest, detail: d } : rest
+      }),
+      // Migration 197. The quote's write-up; null clears it.
+      work_performed:    cleanProcedure(workPerformed),
+      labor_rate:        form.labor_rate,
+      subtotal_labor:    parseFloat(subtotalLabor.toFixed(2)),
+      subtotal_parts:    parseFloat(subtotalParts.toFixed(2)),
+      diagnostic_fee:    parseFloat(diagFee.toFixed(2)),
+      road_call_fee:     parseFloat(roadFee.toFixed(2)),
+      // Migration 178: the fee and the tax treatment it was priced with. Omitted on a
+      // database without 178, where the form offers no fee.
+      ...(serviceCallAvailable ? serviceCallColumns(callFee, serviceCallTax) : {}),
+      tax_rate:          form.tax_rate,
+      // What was actually taxed, so the customer copy can say so and no later
+      // reader has to guess the split back out of a blended subtotal.
+      // One bucket per category with the drive time and supplies already in its
+      // base, so the stored breakdown sums to the stored tax_amount.
+      //
+      // AFTER THE DISCOUNT, when there is one: the record below holds the split and
+      // the tax as they stood before it.
+      tax_breakdown:     breakdownFinal,
+      // With the extras in. taxWithExtras / totalWithExtras include travel and
+      // supplies tax; mileage adds to the subtotal and attracts none.
+      tax_amount:        taxFinal,
+      total:             totalFinal,
+      // NULL clears it. The route refuses a record whose parts do not add up.
+      discount:          discountApplied,
+      // Migration 198. Always sent - null included - because the tax above was figured
+      // under it; the route never adds the account's default to a figured tax.
+      tax_exemption:     exemption,
+      // Computed, stored with the rate in force so a reopen cannot re-price them.
+      ...extrasColumns(extrasResult),
+      notes:             form.notes || null,
+      valid_until:       form.valid_until || null,
+      // Trimmed to null rather than saved as '': a blank PO must read as absent,
+      // because the invoice prints a PO row only when there is one.
+      customer_po_number: form.customer_po_number.trim() || null,
+      tech_name:         form.tech_name.trim() || null,
+    }
+  }
+
+  // THE AUTOSAVE. Only a new quote or a restored draft; only once there is a customer.
+  const draftKey = savedQuote ? '' : JSON.stringify(quoteBody())
+  useEffect(() => {
+    // A restored draft is already saved as it stands; nothing to write until it changes.
+    if (draftFirstRun.current) { draftFirstRun.current = false; return }
+    if (savedQuote || draftFinished.current || !form.customer_name.trim()) return
+    const timer = setTimeout(async () => {
+      if (draftBusy.current || draftFinished.current) return
+      draftBusy.current = true
+      try {
+        const res = await fetch(draftId ? `/api/hd/quotes/drafts/${draftId}` : '/api/hd/quotes/drafts', {
+          method: draftId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: draftKey,
+        })
+        const json = await res.json().catch(() => ({}))
+        if (!res.ok) { setDraftNote(`Draft not saved: ${json.error ?? res.status}`); return }
+        if (!draftId && json.draft?.id) {
+          setDraftId(String(json.draft.id))
+          // The address bar carries the draft, so a reload or Back returns to it.
+          window.history.replaceState(null, '', `/hd/quotes/new?draft=${json.draft.id}`)
+        }
+        setDraftNote(`Draft saved ${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} - no number until you save the quote.`)
+      } catch {
+        setDraftNote('Draft not saved - check your connection.')
+      } finally {
+        draftBusy.current = false
+      }
+    }, 1200)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey])
+
+  async function discardDraft() {
+    if (!draftId) return
+    if (!confirm('Discard this draft? What was entered on it is deleted.')) return
+    draftFinished.current = true
+    await fetch(`/api/hd/quotes/drafts/${draftId}`, { method: 'DELETE' }).catch(() => null)
+    router.push('/hd/quotes')
+    router.refresh()
+  }
+
   async function save(status: 'draft' | 'sent') {
     if (!form.customer_name.trim()) { setToast('Customer name is required.'); return }
 
@@ -1209,86 +1346,8 @@ export default function QuoteForm({ initial = null, savedQwFix = null }: {
 
     setSaving(true)
     try {
-      const body = {
-        company_name:      form.company_name || null,
-        customer_name:     form.customer_name,
-        customer_phone:    form.customer_phone || null,
-        customer_email:    form.customer_email || null,
-        customer_id:       form.customer_id || null,
-        fleet_account_id:  form.fleet_account_id || null,
-        unit_id:           form.unit_id || null,
-        address_line1:     form.address_line1 || null,
-        address_line2:     form.address_line2 || null,
-        city:              form.city || null,
-        state:             form.state || null,
-        zip:               form.zip || null,
-        has_corp_address:  form.has_corp_address,
-        corp_address_line1: form.has_corp_address ? (form.corp_address_line1 || null) : null,
-        corp_address_line2: form.has_corp_address ? (form.corp_address_line2 || null) : null,
-        corp_city:         form.has_corp_address ? (form.corp_city || null) : null,
-        corp_state:        form.has_corp_address ? (form.corp_state || null) : null,
-        corp_zip:          form.has_corp_address ? (form.corp_zip || null) : null,
-        payment_terms:     form.payment_terms || null,
-        unit_number:       form.unit_number.trim() || null,
-        unit_manufacturer: form.unit_manufacturer || null,
-        unit_model:        form.unit_model || null,
-        unit_serial:       form.unit_serial || null,
-        unit_year:         form.unit_year || null,
-        truck_make:        form.truck_make || null,
-        truck_model:       form.truck_model || null,
-        truck_year:        form.truck_year || null,
-        vin:               form.vin || null,
-        // The readings, as typed: the route parses them and refuses one it cannot read.
-        // A new quote sends a key only when there is a reading; an edit always sends
-        // both, so clearing one records none.
-        ...(editing || form.unit_hours.trim() ? { unit_hours: form.unit_hours.trim() || null } : {}),
-        ...(editing || form.vehicle_odometer.trim() ? { vehicle_odometer: form.vehicle_odometer.trim() || null } : {}),
-        complaint:         form.complaint || null,
-        diagnosis:         form.diagnosis || null,
-        // Each line's comment trimmed; an empty one is not stored at all.
-        line_items:        lineItems.map(({ detail, ...rest }) => {
-          const d = cleanProcedure(detail)
-          return d ? { ...rest, detail: d } : rest
-        }),
-        // Migration 197. The quote's write-up; null clears it.
-        work_performed:    cleanProcedure(workPerformed),
-        labor_rate:        form.labor_rate,
-        subtotal_labor:    parseFloat(subtotalLabor.toFixed(2)),
-        subtotal_parts:    parseFloat(subtotalParts.toFixed(2)),
-        diagnostic_fee:    parseFloat(diagFee.toFixed(2)),
-        road_call_fee:     parseFloat(roadFee.toFixed(2)),
-        // Migration 178: the fee and the tax treatment it was priced with. Omitted on a
-        // database without 178, where the form offers no fee.
-        ...(serviceCallAvailable ? serviceCallColumns(callFee, serviceCallTax) : {}),
-        tax_rate:          form.tax_rate,
-        // What was actually taxed, so the customer copy can say so and no later
-        // reader has to guess the split back out of a blended subtotal.
-        // One bucket per category with the drive time and supplies already in its
-        // base, so the stored breakdown sums to the stored tax_amount.
-        //
-        // AFTER THE DISCOUNT, when there is one: the record below holds the split and
-        // the tax as they stood before it.
-        tax_breakdown:     breakdownFinal,
-        // With the extras in. taxWithExtras / totalWithExtras include travel and
-        // supplies tax; mileage adds to the subtotal and attracts none.
-        tax_amount:        taxFinal,
-        total:             totalFinal,
-        // NULL clears it. The route refuses a record whose parts do not add up.
-        discount:          discountApplied,
-        // Migration 198. Always sent - null included - because the tax above was figured
-        // under it; the route never adds the account's default to a figured tax.
-        tax_exemption:     exemption,
-        // Computed, stored with the rate in force so a reopen cannot re-price them.
-        ...extrasColumns(extrasResult),
-        notes:             form.notes || null,
-        valid_until:       form.valid_until || null,
-        // Trimmed to null rather than saved as '': a blank PO must read as absent,
-        // because the invoice prints a PO row only when there is one.
-        customer_po_number: form.customer_po_number.trim() || null,
-        tech_name:         form.tech_name.trim() || null,
-        status:            saveStatus,
-      }
-      if (editing) {
+      const body = { ...quoteBody(), status: saveStatus }
+      if (savedQuote) {
         // PUT, not POST: the same quote, same number, same customer link. A SENT quote
         // stays sent - its token is never rotated (see the route) - and the tech is
         // offered the re-send rather than having it happen behind their back.
@@ -1314,8 +1373,12 @@ export default function QuoteForm({ initial = null, savedQwFix = null }: {
         router.push(`/hd/quotes/${quoteId}${resend ? '?resend=1' : ''}`)
         return
       }
-      const res  = await fetch('/api/hd/quotes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      // No autosave may land after this: the draft is becoming the quote.
+      draftFinished.current = true
+      // With draft_id the draft itself becomes the quote and gets its number.
+      const res  = await fetch('/api/hd/quotes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, ...(draftId ? { draft_id: draftId } : {}) }) })
       const data = await res.json()
+      if (!res.ok) draftFinished.current = false
       // Typed jobs' answers onto the new quote as snapshots (safety on the work order).
       // Only for lines still on the quote; a failed save never blocks the quote.
       if (data.quote?.id && typedSnapshots.current.length) {
@@ -1366,15 +1429,26 @@ export default function QuoteForm({ initial = null, savedQwFix = null }: {
 
         {/* Page header */}
         <div className="flex items-center gap-3 mb-6">
-          <Link href={editing ? `/hd/quotes/${quoteId}` : '/hd/quotes'} style={{ color: MUTED, fontSize: 13 }}>
-            {editing ? '← Quote' : '← Quotes'}
+          <Link href={savedQuote ? `/hd/quotes/${quoteId}` : '/hd/quotes'} style={{ color: MUTED, fontSize: 13 }}>
+            {savedQuote ? '← Quote' : '← Quotes'}
           </Link>
           <span style={{ color: 'var(--paper-muted)' }}>/</span>
           <span className="font-condensed font-bold text-2xl" style={{ color: TEXT }}>
-            {editing ? `EDIT QUOTE ${String(initial.quote_number ?? '')}` : 'NEW QUOTE'}
+            {savedQuote ? `EDIT QUOTE ${String(initial.quote_number ?? '')}` : 'NEW QUOTE'}
           </span>
+          {draftId && (
+            <span data-testid="hd-quote-draft-badge" className="text-[10px] font-bold px-2 py-0.5 rounded" style={{ background: '#F3F4F6', color: '#374151', border: `1px solid ${BORDER}` }}>
+              DRAFT
+            </span>
+          )}
+          {draftNote && <span data-testid="hd-quote-draft-note" className="text-xs" style={{ color: MUTED }}>{draftNote}</span>}
         </div>
-        {editingStatus === 'sent' && (
+        {draftMissing && (
+          <p data-testid="hd-quote-draft-missing" className="text-sm mb-4" style={{ color: '#B45309' }}>
+            That draft is gone - it was saved as a quote or discarded. This is a new, empty form.
+          </p>
+        )}
+        {editingStatus === 'sent' && savedQuote && (
           <p className="text-sm mb-4" style={{ color: '#B45309' }}>
             This quote has been sent. Saving keeps the same customer link, which will show the changes.
           </p>
@@ -2190,6 +2264,15 @@ export default function QuoteForm({ initial = null, savedQwFix = null }: {
             </>
           )}
         </div>
+        {draftId && (
+          <div className="flex items-center justify-between gap-3 mt-3">
+            <Link href="/hd/quotes" data-testid="hd-quote-draft-close" className="text-sm" style={{ color: MUTED }}>Close (keep draft)</Link>
+            <button type="button" onClick={() => void discardDraft()} data-testid="hd-quote-draft-discard"
+              className="px-3 py-2 rounded-lg text-sm border" style={{ color: '#DC2626', borderColor: 'rgba(239,68,68,0.3)' }}>
+              Discard draft
+            </button>
+          </div>
+        )}
       </div>
 
       {/* ─ ADD LABOR LINE: the shared modal (components/hd/LaborLineModal) ─ */}

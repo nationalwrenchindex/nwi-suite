@@ -46,6 +46,7 @@ export async function GET() {
       .select('id, quote_number, customer_name, unit_manufacturer, unit_model, truck_make, truck_model, status, created_at')
       .eq('user_id', user.id)
       .in('status', OPEN_QUOTE_STATUSES)
+      .eq('is_autosave', false)
       .order('created_at', { ascending: false })
       .limit(PICKER_LIMIT),
     supabase

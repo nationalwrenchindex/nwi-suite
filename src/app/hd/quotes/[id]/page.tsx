@@ -69,6 +69,8 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
     .single()
 
   if (!q) notFound()
+  // A draft (lib/hd/quote-draft) is not a quote yet: it opens in its own form.
+  if (q.is_autosave === true) redirect(`/hd/quotes/new?draft=${id}`)
 
   // Saved QuickWrench results (migration 196). Shop only; empty until 196 is applied.
   const snapshots = await loadSnapshots(supabase, { quoteId: String(q.id) })
