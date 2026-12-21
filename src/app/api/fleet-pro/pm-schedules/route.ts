@@ -41,6 +41,7 @@ export async function GET() {
     .from('hd_units')
     .select('id, unit_number')
     .eq('fleet_account_id', membership.fleet_account_id)
+    .not('active', 'is', false) // a retired unit is off every picker
     .order('unit_number', { ascending: true })
 
   if (unitsErr) {

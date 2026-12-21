@@ -41,6 +41,7 @@ import { serviceCallOf } from '@/lib/service-call'
 import { parseTermsSnapshot, termsBlockRows } from '@/lib/document-terms'
 import { discountLabel, parseDiscount } from '@/lib/document-discount'
 import { odometerLine } from '@/lib/odometer'
+import { vehicleFromSnapshot } from '@/lib/unit-removal'
 
 const QUOTE_SELECT = `
   id, quote_number, status, public_token,
@@ -57,6 +58,7 @@ const QUOTE_SELECT = `
   customer_response_note,
   customer:customers(id, first_name, last_name, phone),
   vehicle:vehicles(id, year, make, model, vin),
+  vehicle_year, vehicle_make, vehicle_model, vehicle_vin, vehicle_engine, vehicle_trim,
   user_id
 `
 
@@ -91,11 +93,13 @@ export default async function PublicQuotePage(
   const { token } = await params
   const sc = createServiceClient()
 
-  const { data: quote, error } = await sc
+  const { data: quoteRow, error } = await sc
     .from('quotes')
     .select(QUOTE_SELECT)
     .eq('public_token', token)
     .single()
+  // A deleted vehicle still prints from the quote's own snapshot (lib/unit-removal).
+  const quote = quoteRow ? vehicleFromSnapshot(quoteRow) : quoteRow
 
   if (error || !quote) notFound()
 

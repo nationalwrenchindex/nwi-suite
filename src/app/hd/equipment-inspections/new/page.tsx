@@ -29,6 +29,7 @@ export default async function NewEquipmentInspectionPage({
       .from('hd_units')
       .select('id, unit_number, manufacturer, model, serial_number')
       .eq('user_id', user.id)
+      .not('active', 'is', false) // a retired unit is off every picker (lib/unit-removal)
       .order('unit_number', { ascending: true }),
     // Open invoices only — the picker bills this inspection onto a job still
     // being worked, not one already paid or voided.

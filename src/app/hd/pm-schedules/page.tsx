@@ -29,6 +29,7 @@ export default async function PMSchedulesPage() {
     .select('*, fleet_account:hd_fleet_accounts(fleet_name), category:hd_equipment_categories(name)')
     .eq('user_id', user.id)
     .eq('status', 'active')
+    .not('active', 'is', false) // a retired unit has no PM schedule
     .order('unit_number')
 
   return (

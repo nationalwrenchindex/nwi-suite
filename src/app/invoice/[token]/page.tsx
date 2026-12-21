@@ -49,6 +49,7 @@ import type { MultiJobEntry } from '@/types/financials'
 import { money } from '@/lib/format'
 import { customerUnitPrice } from '@/lib/customer-copy'
 import { odometerLine } from '@/lib/odometer'
+import { vehicleFromSnapshot } from '@/lib/unit-removal'
 
 // internal_notes is DELIBERATELY ABSENT and must stay absent. It is the shop-only
 // field added by migration 142 precisely so a tech's notes have somewhere to go that
@@ -82,7 +83,8 @@ const INVOICE_SELECT_142 = `
   shop_supplies_percent_applied, shop_supplies_cap_applied, shop_supplies_fee
 `
 
-const VEHICLE_142    = 'vehicle:vehicles(id, year, make, model, vin, unit_number)'
+// The snapshot columns (202) ride along: a deleted vehicle still prints (lib/unit-removal).
+const VEHICLE_142    = 'vehicle:vehicles(id, year, make, model, vin, unit_number), vehicle_year, vehicle_make, vehicle_model, vehicle_vin, vehicle_engine, vehicle_trim'
 const VEHICLE_LEGACY = 'vehicle:vehicles(id, year, make, model, vin)'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -299,6 +301,7 @@ export default async function PublicInvoicePage(
   }
 
   if (error || !invoice) notFound()
+  invoice = vehicleFromSnapshot(invoice)
 
   // The 143 street columns are tried first and dropped if the migration has not
   // been applied — the shop block then prints city and state as it does today,

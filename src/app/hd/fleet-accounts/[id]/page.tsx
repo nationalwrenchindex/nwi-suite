@@ -136,6 +136,7 @@ export default async function FleetAccountDetailPage({
       .select('id, unit_number, truck_trailer_number, manufacturer, model, year, unit_type, status, total_hours')
       .eq('fleet_account_id', id)
       .eq('user_id', user.id)
+      .not('active', 'is', false) // retired units: Intel Hub, Retired filter
       .order('unit_number'),
     supabase
       .from('hd_work_orders')

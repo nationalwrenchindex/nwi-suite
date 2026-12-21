@@ -60,6 +60,7 @@ export default async function WorkOrdersPage({
         .from('hd_units')
         .select('id, unit_number, manufacturer, model, serial_number, fleet_account_id')
         .eq('user_id', user.id)
+        .not('active', 'is', false) // a retired unit is off every picker (lib/unit-removal)
         .order('unit_number')
         .order('id')
         .range(from, to),

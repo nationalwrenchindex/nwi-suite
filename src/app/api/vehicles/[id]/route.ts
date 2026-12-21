@@ -1,5 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { createServiceClient } from '@/lib/supabase/service'
+import { loadOwnedUnit, unitRemovalSummary } from '@/lib/unit-removal-server'
 
 type RouteContext = { params: Promise<{ id: string }> }
 
@@ -42,7 +44,14 @@ export async function GET(_req: NextRequest, { params }: RouteContext) {
     ),
   }
 
-  return NextResponse.json({ vehicle: sorted })
+  // What links to the vehicle, so the remove dialog shows real counts before anything
+  // is pressed (lib/unit-removal). Ownership was checked just above.
+  const svc   = createServiceClient()
+  const owned = await loadOwnedUnit(svc, 'ld', id, user.id)
+  let removal = null
+  try { removal = owned ? await unitRemovalSummary(svc, owned) : null } catch { /* the dialog says it could not count */ }
+
+  return NextResponse.json({ vehicle: sorted, removal })
 }
 
 // ─── PUT /api/vehicles/[id] ───────────────────────────────────────────────────
@@ -73,7 +82,9 @@ export async function PUT(request: NextRequest, { params }: RouteContext) {
   // Strip immutable fields
   const {
     id: _id, customer_id: _cid, created_at: _ca, updated_at: _ua,
-    customer: _c, service_history: _sh, ...updateData
+    customer: _c, service_history: _sh,
+    // Retiring goes through POST /remove, and nothing un-retires (lib/unit-removal).
+    retired_at: _ra, retired_by: _rb, ...updateData
   } = body as Record<string, unknown>
 
   if (Object.keys(updateData).length === 0)

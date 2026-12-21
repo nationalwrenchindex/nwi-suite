@@ -7,6 +7,7 @@ import type {
 } from '@/types/intel'
 import { SERVICE_TYPES } from '@/lib/scheduler'
 import { money } from '@/lib/format'
+import { RemoveUnitButton } from '@/components/units/RemoveUnitDialog'
 
 // ─── Formatters ───────────────────────────────────────────────────────────────
 
@@ -278,11 +279,14 @@ const JOB_STATUS_COLORS: Record<string, string> = {
 
 // ─── Vehicle Card ─────────────────────────────────────────────────────────────
 
-function VehicleCard({ vehicle, onServiceLogged, slug }: {
+function VehicleCard({ vehicle, onServiceLogged, onRemoved, slug }: {
   vehicle: Vehicle
   onServiceLogged: (vehicleId: string, record: ServiceRecord) => void
+  onRemoved: () => void
   slug?: string
 }) {
+  // Retired (lib/unit-removal): off every job picker, history kept, nothing new logged.
+  const retired = !!vehicle.retired_at
   const [expanded, setExpanded] = useState(false)
   const [showLog, setShowLog]   = useState(false)
   const history  = vehicle.service_history ?? []
@@ -303,6 +307,7 @@ function VehicleCard({ vehicle, onServiceLogged, slug }: {
             <p className="text-white font-semibold text-sm">
               {vehicle.year ? `${vehicle.year} ` : ''}{vehicle.make} {vehicle.model}
               {vehicle.trim ? <span className="text-white/40 font-normal"> {vehicle.trim}</span> : null}
+              {retired && <span data-testid="vehicle-retired-badge" className="ml-2 text-[10px] font-bold bg-white/10 text-white/50 rounded px-1.5 py-0.5">RETIRED</span>}
             </p>
             <p className="text-white/40 text-xs">
               {[vehicle.color, vehicle.license_plate, vehicle.mileage ? `${vehicle.mileage.toLocaleString()} mi` : null].filter(Boolean).join(' · ')}
@@ -391,15 +396,25 @@ function VehicleCard({ vehicle, onServiceLogged, slug }: {
             </div>
           )}
 
+          <div className="flex justify-end">
+            <RemoveUnitButton
+              product="ld"
+              unitId={vehicle.id}
+              unitLabel={[vehicle.year, vehicle.make, vehicle.model].filter(Boolean).join(' ') + (vehicle.vin ? ` · ${vehicle.vin}` : '')}
+              retired={retired}
+              onDone={onRemoved}
+            />
+          </div>
+
           {/* Log service toggle */}
-          <button
+          {!retired && <button
             onClick={() => setShowLog(s => !s)}
             className="w-full text-xs border border-orange/30 text-orange hover:bg-orange/10 rounded-lg py-1.5 transition-colors"
           >
             {showLog ? '× Cancel' : '+ Log Service Visit'}
-          </button>
+          </button>}
 
-          {showLog && (
+          {showLog && !retired && (
             <LogServiceForm
               vehicleId={vehicle.id}
               onLogged={(record) => {
@@ -435,11 +450,14 @@ function CustomerProfile({
   const [editForm, setEditForm] = useState<Record<string, string>>({})
   const [editHasCorp, setEditHasCorp] = useState(false)
   const [saving, setSaving]     = useState(false)
+  // The Retired filter: retired vehicles are hidden until asked for.
+  const [showRetired, setShowRetired] = useState(false)
 
   const fetchCustomer = useCallback(async () => {
     setLoading(true); setError(null)
     try {
-      const res = await fetch(`/api/customers/${customerId}`)
+      // include_retired: this is the one screen that lists them (behind the filter).
+      const res = await fetch(`/api/customers/${customerId}?include_retired=1`)
       const data = await res.json()
       if (!res.ok) throw new Error(data.error)
       setCustomer(data.customer)
@@ -512,6 +530,18 @@ function CustomerProfile({
     setShowAddVehicle(false)
   }
 
+  // After a retire or delete: re-read, and give the list the count of vehicles in service.
+  async function handleVehicleRemoved() {
+    try {
+      const res  = await fetch(`/api/customers/${customerId}?include_retired=1`)
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error)
+      const c = data.customer as Customer
+      setCustomer(c)
+      onUpdated({ id: customerId, first_name: c.first_name, last_name: c.last_name, phone: c.phone, email: c.email, vehicles: (c.vehicles ?? []).filter(v => !v.retired_at).map(v => ({ id: v.id })) })
+    } catch { void fetchCustomer() }
+  }
+
   function handleServiceLogged(vehicleId: string, record: ServiceRecord) {
     setCustomer(prev => {
       if (!prev) return prev
@@ -537,7 +567,7 @@ function CustomerProfile({
             <h2 className="font-condensed font-bold text-xl text-white tracking-wide">
               {customer.first_name} {customer.last_name}
             </h2>
-            <p className="text-white/40 text-xs">{(customer.vehicles ?? []).length} vehicle{(customer.vehicles ?? []).length !== 1 ? 's' : ''}</p>
+            <p className="text-white/40 text-xs">{(customer.vehicles ?? []).filter(v => !v.retired_at).length} vehicle{(customer.vehicles ?? []).filter(v => !v.retired_at).length !== 1 ? 's' : ''}</p>
           </div>
         )}
         <div className="flex items-center gap-2">
@@ -656,11 +686,24 @@ function CustomerProfile({
               )}
 
               <div className="space-y-2 mt-2">
-                {(customer.vehicles ?? []).length === 0 && !showAddVehicle && (
+                {(customer.vehicles ?? []).filter(v => !v.retired_at).length === 0 && !showAddVehicle && (
                   <p className="text-white/25 text-xs text-center py-4">No vehicles on file. Add one above.</p>
                 )}
-                {(customer.vehicles ?? []).map(v => (
-                  <VehicleCard key={v.id} vehicle={v} onServiceLogged={handleServiceLogged} slug={slug} />
+                {(customer.vehicles ?? []).filter(v => !v.retired_at).map(v => (
+                  <VehicleCard key={v.id} vehicle={v} onServiceLogged={handleServiceLogged} onRemoved={handleVehicleRemoved} slug={slug} />
+                ))}
+                {(customer.vehicles ?? []).some(v => v.retired_at) && (
+                  <button
+                    type="button"
+                    data-testid="vehicles-retired-filter"
+                    onClick={() => setShowRetired(s => !s)}
+                    className="text-xs text-white/40 hover:text-white/70 transition-colors"
+                  >
+                    {showRetired ? 'Hide retired' : `Show retired (${(customer.vehicles ?? []).filter(v => v.retired_at).length})`}
+                  </button>
+                )}
+                {showRetired && (customer.vehicles ?? []).filter(v => v.retired_at).map(v => (
+                  <VehicleCard key={v.id} vehicle={v} onServiceLogged={handleServiceLogged} onRemoved={handleVehicleRemoved} slug={slug} />
                 ))}
               </div>
             </div>

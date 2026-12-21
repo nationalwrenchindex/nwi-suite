@@ -9,6 +9,7 @@ import { createClient } from '@/lib/supabase/server'
 import { isMissingServiceCallColumn, serviceCallFee, serviceCallFromBody, MIGRATION_180_MESSAGE } from '@/lib/service-call'
 import { odometerFromBody, withoutMissingOdometer } from '@/lib/odometer'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { vehicleFromSnapshot } from '@/lib/unit-removal'
 
 async function genQuoteNumber(supabase: SupabaseClient, userId: string): Promise<string> {
   const year   = new Date().getFullYear()
@@ -81,7 +82,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Failed to load quotes.' }, { status: 500 })
   }
 
-  return NextResponse.json({ quotes: quotes ?? [] })
+  // A deleted vehicle still prints from the quote's own snapshot (lib/unit-removal).
+  return NextResponse.json({ quotes: (quotes ?? []).map(vehicleFromSnapshot) })
 }
 
 // ─── POST /api/quotes ─────────────────────────────────────────────────────────

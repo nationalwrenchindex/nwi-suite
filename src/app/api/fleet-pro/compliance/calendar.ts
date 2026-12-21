@@ -90,6 +90,7 @@ export async function buildComplianceCalendar(
     svc.from('hd_units')
       .select('id, unit_number')
       .eq('fleet_account_id', fleetAccountId)
+      .not('active', 'is', false) // a retired unit has nothing coming due
       .order('unit_number', { ascending: true }),
 
     // Retired drivers drop off the calendar entirely — an expired CDL for someone who

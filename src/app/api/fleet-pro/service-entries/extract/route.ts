@@ -111,6 +111,7 @@ async function matchUnit(
     .from('hd_units')
     .select('id, unit_number, truck_trailer_number, serial_number')
     .eq('fleet_account_id', fleetId)
+    .not('active', 'is', false) // never match an entry to a retired unit
     .limit(UNIT_MATCH_CEILING)
 
   if (error || !data) {

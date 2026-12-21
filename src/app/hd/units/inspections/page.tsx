@@ -141,6 +141,7 @@ export default async function UnitInspectionsPage({
     .from('hd_units')
     .select('id, unit_number, manufacturer, model, total_hours')
     .eq('user_id', user.id)
+    .not('active', 'is', false) // a retired unit has no inspections coming due
     .order('unit_number')
 
   const units = (unitData ?? []) as unknown as UnitRow[]

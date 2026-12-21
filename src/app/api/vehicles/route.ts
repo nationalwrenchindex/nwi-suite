@@ -22,6 +22,8 @@ export async function GET(request: NextRequest) {
       .from('vehicles')
       .select(cols)
       .eq('customers.user_id', user.id)
+      // A retired vehicle is off every picker (lib/unit-removal). Its documents keep it.
+      .is('retired_at', null)
       .order('created_at', { ascending: false })
       .limit(limit)
     if (customerId) q = q.eq('customer_id', customerId)

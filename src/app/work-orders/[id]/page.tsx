@@ -12,6 +12,7 @@ import { SEGMENT_SELECT, shapeSegments } from '@/lib/segments/select'
 import { pricingModeOf } from '@/components/shared/segments'
 import type { PhotoWithUrl } from '@/components/work-orders/WorkOrderPhotos'
 import { viewedLine } from '@/lib/document-views'
+import { vehicleFromSnapshot } from '@/lib/unit-removal'
 
 export const metadata = { title: 'Work Order — National Wrench Index Suite™' }
 
@@ -52,7 +53,8 @@ export default async function WorkOrderDetailPage({
   ])
 
   if (!data) notFound()
-  const wo = data as unknown as WorkOrder
+  // A deleted vehicle still prints from the work order's own snapshot (lib/unit-removal).
+  const wo = vehicleFromSnapshot(data) as unknown as WorkOrder
 
   // The bucket is private, so every photo is displayed through a short-lived signed
   // URL. Signed here rather than stored, because a stored URL expires and leaves a

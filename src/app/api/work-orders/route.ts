@@ -16,6 +16,7 @@ import { insertWithWorkOrderNumber } from '@/lib/work-order-number'
 import { WORK_ORDER_STATUSES, type WorkOrderStatus } from '@/types/work-orders'
 import { WORK_ORDER_SELECT, WORK_ORDER_PAGE_SIZE } from './list'
 import { discountForWrite, isMissing165Column, MIGRATION_165_MESSAGE } from '@/lib/document-discount'
+import { vehicleFromSnapshot } from '@/lib/unit-removal'
 
 export const dynamic = 'force-dynamic'
 
@@ -56,7 +57,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: error.message }, { status: 500 })
   }
 
-  return NextResponse.json({ work_orders: data ?? [], count: total ?? 0 })
+  // A deleted vehicle still prints from the work order's own snapshot (lib/unit-removal).
+  return NextResponse.json({ work_orders: (data ?? []).map(vehicleFromSnapshot), count: total ?? 0 })
 }
 
 export async function POST(request: NextRequest) {

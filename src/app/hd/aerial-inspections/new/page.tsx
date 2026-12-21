@@ -34,6 +34,7 @@ export default async function NewAerialInspectionPage({
       .from('hd_units')
       .select('id, unit_number, manufacturer, model, serial_number')
       .eq('user_id', user.id)
+      .not('active', 'is', false) // a retired unit is off every picker (lib/unit-removal)
       .order('unit_number', { ascending: true }),
     // Open invoices only — the picker exists to bill this inspection onto a job
     // still being worked, not to reopen something already paid or voided.

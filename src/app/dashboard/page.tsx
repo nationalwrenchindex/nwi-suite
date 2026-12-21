@@ -365,6 +365,8 @@ export default async function DashboardPage({
       .select(`id, customer_id, year, make, model, mileage,
                service_history(service_date, service_type, mileage_at_service, next_service_date, next_service_mileage)`)
       .in('customer_id', customerIds)
+      // A retired vehicle gets no service reminder.
+      .is('retired_at', null)
 
     if (vehiclesRaw) {
       const customerMap = Object.fromEntries(

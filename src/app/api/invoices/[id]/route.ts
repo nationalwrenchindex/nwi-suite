@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { vehicleFromSnapshot } from '@/lib/unit-removal'
 import { heldMessage, readWorkOrderHold } from '@/lib/invoice-work-order-hold'
 import { getCurrentFuelPrice } from '@/lib/fuel-price'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -214,7 +215,7 @@ export async function GET(
     return NextResponse.json({ error: 'Invoice not found' }, { status: 404 })
   }
 
-  return NextResponse.json({ invoice: data })
+  return NextResponse.json({ invoice: vehicleFromSnapshot(data) })
 }
 
 // ─── PATCH /api/invoices/[id] ────────────────────────────────────────────────

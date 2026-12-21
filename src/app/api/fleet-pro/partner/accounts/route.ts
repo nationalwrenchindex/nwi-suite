@@ -111,6 +111,7 @@ export async function GET() {
       svc.from('hd_units')
         .select('id, fleet_account_id')
         .in('fleet_account_id', chunk)
+        .not('active', 'is', false) // retired units are not counted
         .order('id', { ascending: true })
         .range(from, to),
     ).catch(err => {

@@ -52,6 +52,8 @@ export interface VehicleJobSummary {
 export interface Vehicle {
   id: string
   customer_id: string
+  /** Migration 202. Set when the vehicle was retired (lib/unit-removal); never cleared. */
+  retired_at?: string | null
   year: number | null
   make: string
   model: string

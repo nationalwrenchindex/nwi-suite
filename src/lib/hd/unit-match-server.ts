@@ -27,7 +27,8 @@ export async function findUnitBySerialAndModel(
   if (!String(serial ?? '').trim()) return { unit: null, reason: 'no_serial', notice: null }
   try {
     const units = await fetchAllRows<MatchableUnit>((from, to) => {
-      let q = client.from('hd_units').select('id, serial_number, model, unit_number, fleet_account_id').not('serial_number', 'is', null)
+      // A retired unit is never linked to a new document (lib/unit-removal).
+      let q = client.from('hd_units').select('id, serial_number, model, unit_number, fleet_account_id').not('serial_number', 'is', null).not('active', 'is', false)
       q = 'userId' in scope ? q.eq('user_id', scope.userId) : q.eq('fleet_account_id', scope.fleetAccountId)
       return q.order('id').range(from, to)
     })

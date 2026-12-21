@@ -117,7 +117,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ acc
 
     svc.from('hd_units')
       .select(`id, unit_number, truck_trailer_number, manufacturer, model, serial_number, bm_number, year, unit_type, status, ${PM_UNIT_COLUMNS}`)
-      .eq('fleet_account_id', accountId),
+      .eq('fleet_account_id', accountId)
+      .not('active', 'is', false),
 
     // PAGED, and this is the read that most needed it. hd_work_orders holds 1,560
     // rows and this one is scoped to a whole FLEET ACCOUNT rather than a single

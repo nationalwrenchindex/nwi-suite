@@ -124,6 +124,7 @@ async function sendEmail(to: string, subject: string, text: string, html: string
 }
 
 import { checkSmsAllowed, recordSmsSend } from '@/lib/sms/guard'
+import { vehicleFromSnapshot } from '@/lib/unit-removal'
 
 export async function POST(
   req: Request,
@@ -134,12 +135,14 @@ export async function POST(
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const { data: invoice, error: fetchErr } = await supabase
+  const { data: invoiceRow, error: fetchErr } = await supabase
     .from('invoices')
     .select(INVOICE_SELECT)
     .eq('id', id)
     .eq('user_id', user.id)
     .single()
+  // A deleted vehicle still prints from the invoice's own snapshot (lib/unit-removal).
+  const invoice = invoiceRow ? vehicleFromSnapshot(invoiceRow) : invoiceRow
 
   if (fetchErr || !invoice) {
     return NextResponse.json({ error: 'Invoice not found.' }, { status: 404 })

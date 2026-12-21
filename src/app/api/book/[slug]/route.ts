@@ -369,7 +369,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     }
     if (match) {
       const { data: theirs } = await supabase
-        .from('vehicles').select('id, year, make, model, created_at').eq('customer_id', customerId).limit(100)
+        .from('vehicles').select('id, year, make, model, created_at').eq('customer_id', customerId).is('retired_at', null).limit(100)
       vehicleId = pickVehicleMatch((theirs ?? []) as VehicleCandidate[], want)
     }
     if (!vehicleId) {

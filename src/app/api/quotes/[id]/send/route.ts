@@ -84,6 +84,7 @@ async function sendEmail(
 
 import { checkSmsAllowed, recordSmsSend } from '@/lib/sms/guard'
 import { senderFrom } from '@/lib/email-from'
+import { vehicleFromSnapshot } from '@/lib/unit-removal'
 
 export async function POST(
   req: Request,
@@ -94,12 +95,14 @@ export async function POST(
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const { data: quote, error: fetchErr } = await supabase
+  const { data: quoteRow, error: fetchErr } = await supabase
     .from('quotes')
     .select(QUOTE_SELECT)
     .eq('id', id)
     .eq('user_id', user.id)
     .single()
+  // A deleted vehicle still prints from the quote's own snapshot (lib/unit-removal).
+  const quote = quoteRow ? vehicleFromSnapshot(quoteRow) : quoteRow
 
   if (fetchErr || !quote) return NextResponse.json({ error: 'Quote not found.' }, { status: 404 })
 

@@ -8,6 +8,7 @@ import { BRANDING_SELECT, resolveBranding, type BrandingSource } from '@/lib/bra
 import { publicDocumentMetadata } from '@/lib/public-metadata'
 import { customerSegments } from '@/lib/customer-copy'
 import { odometerLine } from '@/lib/odometer'
+import { vehicleFromSnapshot } from '@/lib/unit-removal'
 
 // Public. No auth, no AppNav — the token is the credential, same arrangement as
 // /quote/[token] and /invoice/[token]. Read with the service client so no anon policy
@@ -51,17 +52,20 @@ export default async function PublicWorkOrderPage({
   const { token } = await params
   const sc = createServiceClient()
 
-  const { data: wo } = await sc
+  const { data: woRow } = await sc
     .from('work_orders')
     .select(`
       id, work_order_number, po_number, job_description, user_id, customer_viewed_at,
       customer:customers(first_name, last_name),
-      vehicle:vehicles(year, make, model)
+      vehicle:vehicles(year, make, model),
+      vehicle_year, vehicle_make, vehicle_model, vehicle_vin
     `)
     .eq('public_token', token)
     .single()
 
-  if (!wo) notFound()
+  if (!woRow) notFound()
+  // A deleted vehicle still prints from the work order's own snapshot (lib/unit-removal).
+  const wo = vehicleFromSnapshot(woRow)
 
   const [{ data: segRows }, { data: profile }] = await Promise.all([
     sc.from('work_order_segments')

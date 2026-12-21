@@ -17,6 +17,7 @@ import { discountForWrite, isMissing165Column, MIGRATION_165_MESSAGE } from '@/l
 
 import { allocateForWorkOrder, partLinesFromJson } from '@/lib/inventory/ledger'
 import { exemptionForWrite, isMissing198Column, MIGRATION_198_MESSAGE } from '@/lib/tax-exemption'
+import { vehicleFromSnapshot } from '@/lib/unit-removal'
 
 export const dynamic = 'force-dynamic'
 
@@ -39,7 +40,7 @@ export async function GET(
   ])
 
   if (error || !data) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-  return NextResponse.json({ work_order: { ...data, photos: photos ?? [] } })
+  return NextResponse.json({ work_order: { ...vehicleFromSnapshot(data), photos: photos ?? [] } })
 }
 
 export async function PATCH(
