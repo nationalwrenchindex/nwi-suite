@@ -1022,7 +1022,9 @@ async function flowQc(): Promise<void> {
     cust.customer_id === 'c-1' && !('fleet_account_id' in cust) && !('company_name' in cust), JSON.stringify(cust))
 
   // 2. The units route, on a real unit of the owner's.
-  const units = await rest<Record<string, unknown>>(`hd_units?user_id=eq.${OWNER}&select=id,unit_number,serial_number,bm_number,updated_at,created_at&order=updated_at.desc.nullslast,created_at.desc&limit=200`)
+  // Units IN SERVICE: since Phase 11 a retired unit (active = false) is off this route,
+  // which every picker reads (lib/unit-removal). The owner has one (53126, merged by 161).
+  const units = await rest<Record<string, unknown>>(`hd_units?user_id=eq.${OWNER}&active=not.is.false&select=id,unit_number,serial_number,bm_number,updated_at,created_at&order=updated_at.desc.nullslast,created_at.desc&limit=200`)
   // Search fixtures are the owner's REAL units - never a unit an earlier flow made this
   // run (they sit in created.fleetUnits until cleanup). Count and order use every row.
   const realUnits = units.filter(u => !created.fleetUnits.has(String(u.id)))
@@ -1031,8 +1033,8 @@ async function flowQc(): Promise<void> {
   const plain = await api('GET', '/api/hd/fleet-units?limit=200')
   const plainUnits = (plain.json.units ?? []) as Array<Record<string, unknown>>
   // The order the database itself gives for unit_number, id - what the route did before.
-  const dbOrder = (await rest<{ id: string }>(`hd_units?user_id=eq.${OWNER}&select=id&order=unit_number,id&limit=200`)).map(u => u.id)
-  record(F, 'with no new params the route answers as before: every unit, by unit number',
+  const dbOrder = (await rest<{ id: string }>(`hd_units?user_id=eq.${OWNER}&active=not.is.false&select=id&order=unit_number,id&limit=200`)).map(u => u.id)
+  record(F, 'with no new params the route answers as before: every unit in service, by unit number',
     plain.status === 200 && plainUnits.length === Math.min(units.length, 200) && Number(plain.json.count) === units.length &&
     plainUnits.every((u, i) => String(u.id) === dbOrder[i]), `-> ${plain.status}, ${plainUnits.length} of ${String(plain.json.count)}`)
   const byNum = await api('GET', `/api/hd/fleet-units?search=${encodeURIComponent(String(real!.unit_number))}`)
