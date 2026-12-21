@@ -5,6 +5,7 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { ldVehicleCarryFor } from '@/lib/vehicle-detail'
 
 async function genQuoteNumber(supabase: SupabaseClient, userId: string): Promise<string> {
   const year   = new Date().getFullYear()
@@ -59,6 +60,8 @@ export async function POST(
       parent_quote_id:      id,
       customer_id:          original.customer_id,
       vehicle_id:           original.vehicle_id,
+      // The original's recorded vehicle (migration 202, lib/vehicle-detail).
+      ...(await ldVehicleCarryFor(supabase, original as Record<string, unknown>)),
       job_category:         original.job_category,
       job_subtype:          original.job_subtype,
       line_items:           original.line_items,

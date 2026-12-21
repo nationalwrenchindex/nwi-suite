@@ -7,6 +7,7 @@ import { carriedTerms } from '@/lib/document-terms'
 import { serviceCallColumns, serviceCallOf, writeToleratingServiceCall } from '@/lib/service-call'
 import { odometerCarry } from '@/lib/odometer'
 import { parseExemption } from '@/lib/tax-exemption'
+import { ldVehicleCarryFor } from '@/lib/vehicle-detail'
 
 const INVOICE_SELECT = `
   *,
@@ -97,12 +98,16 @@ export async function POST(
   // copied, never recomputed. A quote without extras converts exactly as before.
   const quoteExtras = Math.round((Number(quote.travel_amount ?? 0) + Number(quote.mileage_amount ?? 0) + Number(quote.shop_supplies_fee ?? 0)) * 100) / 100
   const addedToLines = Math.round((call.fee + quoteExtras) * 100) / 100
+  const vehicleCarry = await ldVehicleCarryFor(supabase, quote as Record<string, unknown>)
   const invoiceInsert = {
     user_id:         user.id,
     invoice_number,
     invoice_date:    today,
     customer_id:     quote.customer_id ?? null,
     vehicle_id:      quote.vehicle_id  ?? null,
+    // The vehicle as it was (migration 202, lib/vehicle-detail): the source's recorded
+    // engine, trim and the rest, the vehicle filling only what it left empty.
+    ...vehicleCarry,
     job_id:          quote.job_id      ?? null,
     job_category:    quote.job_category ?? null,
     job_subtype:     quote.job_subtype  ?? null,

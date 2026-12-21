@@ -13,6 +13,7 @@
 import { readingsCarry } from '@/lib/hd/unit-hours'
 import { parseExemption } from '@/lib/tax-exemption'
 import { blocksFromQuote } from '@/lib/hd/procedures'
+import { hdEngineCarry } from '@/lib/vehicle-detail'
 
 export function invoiceBodyFromQuote(q: Record<string, unknown>): Record<string, unknown> {
   const corp = !!q.has_corp_address
@@ -46,6 +47,8 @@ export function invoiceBodyFromQuote(q: Record<string, unknown>): Record<string,
     truck_model:        q.truck_model,
     truck_year:         q.truck_year,
     vin:                q.vin,
+    // The decoded engine and its info (migration 202, lib/vehicle-detail).
+    ...hdEngineCarry(q),
     // The readings the quote recorded (179 + 183), frozen - only the columns it has.
     ...readingsCarry(q),
     complaint:          q.complaint,

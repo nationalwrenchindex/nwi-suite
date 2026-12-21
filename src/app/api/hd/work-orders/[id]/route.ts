@@ -41,6 +41,8 @@ const HEADER_TEXT_FIELDS: Array<[string, number]> = [
   ['customer_name', 200], ['customer_phone', 40],
   ['unit_number', 60], ['unit_manufacturer', 120], ['unit_model', 120], ['unit_serial', 120],
   ['unit_year', 10], ['truck_make', 120], ['truck_model', 120], ['truck_year', 10], ['vin', 40],
+  // The decoded engine and its info (migration 202, lib/vehicle-detail).
+  ['truck_engine', 200], ['truck_engine_info', 1000],
   // The customer's complaint and the tech's diagnosis. On a work order they are
   // service_requests and comments - the same split quote -> work order uses.
   ['service_requests', 5000], ['comments', 5000],

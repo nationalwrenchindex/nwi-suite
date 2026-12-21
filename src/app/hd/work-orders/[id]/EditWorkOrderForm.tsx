@@ -61,6 +61,8 @@ export default function EditWorkOrderForm({ workOrder: wo }: { workOrder: Record
     truck_model:       str(wo.truck_model),
     truck_year:        str(wo.truck_year),
     vin:               str(wo.vin),
+    truck_engine:      str(wo.truck_engine),
+    truck_engine_info: str(wo.truck_engine_info),
     service_requests:  str(wo.service_requests),
     comments:          str(wo.comments),
     tech_name:         str(wo.tech_name),
@@ -172,11 +174,12 @@ export default function EditWorkOrderForm({ workOrder: wo }: { workOrder: Record
             {text('truck_make', 'Truck Make', 'e.g. Freightliner')}
             {text('truck_model', 'Truck Model', 'e.g. Cascadia')}
             {text('truck_year', 'Truck Year', 'e.g. 2020')}
+            {text('truck_engine', 'Engine', 'e.g. 14.8L 6-cyl Diesel')}
             {/* The truck's (chassis) VIN - a reefer has none. Decode fills the truck fields. */}
             <Field label="VIN" wide>
               <VinDecodeField value={form.vin} onChange={v => setField('vin', v)} disabled={locked} testId="wo-vin"
                 inputStyle={inp} buttonStyle={{ background: HD_ORANGE, color: '#fff', borderRadius: 8, padding: '0 14px', fontSize: 13, fontWeight: 600 }}
-                onDecoded={d => { if (d.year) setField('truck_year', d.year); if (d.make) setField('truck_make', d.make); if (d.model) setField('truck_model', d.model) }} />
+                onDecoded={d => { if (d.year) setField('truck_year', d.year); if (d.make) setField('truck_make', d.make); if (d.model) setField('truck_model', d.model); setField('truck_engine', d.engine ?? ''); setField('truck_engine_info', d.engine_info ?? '') }} />
             </Field>
           </div>
         </div>

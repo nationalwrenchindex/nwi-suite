@@ -9,6 +9,7 @@ import { segmentedLine, segmentHeading } from '@/lib/invoice-document'
 import { extrasDisplayRows, extrasFromDocument } from '@/lib/billable-extras'
 import { serviceCallOf } from '@/lib/service-call'
 import { discountLabel, parseDiscount } from '@/lib/document-discount'
+import { ldVehicleDetailLine } from '@/lib/vehicle-detail'
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? 'https://tools.nationalwrenchindex.com'
 
@@ -1187,6 +1188,8 @@ export default function FinalizedInvoiceClient({
             <p className="text-white/30 text-xs uppercase tracking-widest">Vehicle</p>
             <p className="text-white font-medium">{vehicleLabel}</p>
             {vehicle?.vin && <p className="text-white/40 text-xs font-mono">{vehicle.vin}</p>}
+            {/* Trim and engine as this invoice recorded them (lib/vehicle-detail). */}
+            {ldVehicleDetailLine(invoice as unknown as Record<string, unknown>) && <p className="text-white/50 text-xs" data-testid="invoice-vehicle-detail">{ldVehicleDetailLine(invoice as unknown as Record<string, unknown>)}</p>}
           </div>
           <div className="space-y-1">
             <p className="text-white/30 text-xs uppercase tracking-widest">Customer</p>

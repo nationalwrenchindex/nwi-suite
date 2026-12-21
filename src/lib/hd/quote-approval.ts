@@ -42,6 +42,7 @@ import { carrySnapshotsToWorkOrder } from '@/lib/hd/diagnostic-snapshots'
 import { parseExemption } from '@/lib/tax-exemption'
 import { cleanProcedure } from '@/lib/hd/procedures'
 import { isMissing197Column } from '@/lib/hd/work-order-jobs'
+import { hdEngineCarry } from '@/lib/vehicle-detail'
 
 /** 32 hex characters, the same shape LD's quote token uses. */
 export function generateQuoteToken(): string {
@@ -132,7 +133,7 @@ export const HD_QUOTE_PUBLIC_SELECT = [
   'id', 'quote_number', 'status', 'public_token',
   'customer_name', 'customer_phone', 'customer_email',
   'unit_manufacturer', 'unit_model', 'unit_serial', 'unit_year', 'unit_number',
-  'truck_make', 'truck_model', 'truck_year', 'vin',
+  'truck_make', 'truck_model', 'truck_year', 'vin', 'truck_engine', 'truck_engine_info',
   'complaint', 'diagnosis', 'notes',
   // No parts_markup_percent: the customer never receives the shop's markup.
   'line_items', 'labor_hours', 'labor_rate',
@@ -452,6 +453,8 @@ export async function createWorkOrderFromQuote(
     truck_model:       quote.truck_model ?? null,
     truck_year:        quote.truck_year ?? null,
     vin:               quote.vin ?? null,
+    // The decoded engine and its info (migration 202, lib/vehicle-detail).
+    ...hdEngineCarry(quote),
     // The readings the quote recorded (179 + 183): the unit's hours and the truck or
     // trailer's odometer, carried frozen. Only the columns the quote has.
     ...readingsCarry(quote),

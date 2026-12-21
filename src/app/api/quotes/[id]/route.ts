@@ -12,6 +12,7 @@ import { odometerFromBody, withoutMissingOdometer } from '@/lib/odometer'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { splitCustomerName } from '@/lib/customer-name'
 import { vehicleFromSnapshot } from '@/lib/unit-removal'
+import { ldVehicleOnChange } from '@/lib/vehicle-detail'
 
 const QUOTE_SELECT = `
   *,
@@ -236,6 +237,9 @@ export async function PUT(
       (a) => typeof a.name === 'string' && a.name.trim().length > 0
     )
   }
+
+  // A changed vehicle re-takes the snapshot (migration 202, lib/vehicle-detail).
+  Object.assign(updatePayload, await ldVehicleOnChange(supabase, 'quotes', id, updatePayload.vehicle_id))
 
   let { data: updated, error: updateErr } = await supabase
     .from('quotes')

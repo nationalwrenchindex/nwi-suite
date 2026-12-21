@@ -25,6 +25,7 @@ import { applyDiscount, discountLabel, laborFromLines, parseDiscount } from '@/l
 import {
   DiscountEditor, draftFrom, discountFromDraft, type DiscountDraft,
 } from '@/components/shared/DiscountEditor'
+import { ldVehicleDetailLine } from '@/lib/vehicle-detail'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -1219,6 +1220,8 @@ export default function InvoiceInProgressClient({
             {vehicle?.vin && (
               <p className="text-white/40 text-xs font-mono">{vehicle.vin}</p>
             )}
+            {/* Trim and engine as this invoice recorded them (lib/vehicle-detail). */}
+            {ldVehicleDetailLine(invoice as unknown as Record<string, unknown>) && <p className="text-white/50 text-xs" data-testid="invoice-vehicle-detail">{ldVehicleDetailLine(invoice as unknown as Record<string, unknown>)}</p>}
           </div>
           <div className="space-y-1">
             <p className="text-white/30 text-xs uppercase tracking-widest">Customer</p>

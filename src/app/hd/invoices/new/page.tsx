@@ -33,6 +33,7 @@ import { readHandoffCustomer } from '@/lib/hd/qw-handoff'
 import { parseAddress } from '@/lib/hd/address-parse'
 import LaborLineModal from '@/components/hd/LaborLineModal'
 import { laborCategories } from '@/lib/hd/labor-line-build'
+import { hasCylinderDeactivation } from '@/lib/vehicle-detail'
 
 // Direct-invoice fast path: skip the quote/approval step and bill a trusted
 // customer directly. Mirrors the quote form but posts straight to /api/hd/invoices.
@@ -142,6 +143,8 @@ export default function NewInvoicePage() {
     payment_terms: '',
     unit_number: '', unit_manufacturer: '', unit_model: '', unit_serial: '', unit_year: '',
     truck_make: '', truck_model: '', truck_year: '', vin: '',
+    // The decoded engine (migration 202, lib/vehicle-detail).
+    truck_engine: '', truck_engine_info: '',
     // The readings at this service (179 + 183). Optional; blank records none.
     unit_hours: '', vehicle_odometer: '',
     complaint: '', diagnosis: '',
@@ -566,6 +569,8 @@ export default function NewInvoicePage() {
         truck_model:       form.truck_model || null,
         truck_year:        form.truck_year || null,
         vin:               form.vin || null,
+        truck_engine:      form.truck_engine.trim() || null,
+        truck_engine_info: form.truck_engine_info.trim() || null,
         // Sent only when there is a reading, so a database without 183 is unaffected.
         ...(form.unit_hours.trim() ? { unit_hours: form.unit_hours.trim() } : {}),
         ...(form.vehicle_odometer.trim() ? { vehicle_odometer: form.vehicle_odometer.trim() } : {}),
@@ -751,11 +756,17 @@ export default function NewInvoicePage() {
             <Field label="Truck Make"><input style={inp} value={form.truck_make} onChange={e => setField('truck_make', e.target.value)} placeholder="e.g. Freightliner" /></Field>
             <Field label="Truck Model"><input style={inp} value={form.truck_model} onChange={e => setField('truck_model', e.target.value)} placeholder="e.g. Cascadia" /></Field>
             <Field label="Truck Year"><input style={inp} value={form.truck_year} onChange={e => setField('truck_year', e.target.value)} placeholder="e.g. 2020" /></Field>
+            {/* The decoded engine (lib/vehicle-detail) - editable; carried to the work order
+                and the invoice. The decode's engine info says when it deactivates cylinders. */}
+            <Field label="Engine">
+              <input style={inp} value={form.truck_engine} onChange={e => setField('truck_engine', e.target.value)} placeholder="e.g. 14.8L 6-cyl Diesel" data-testid="invoice-engine" />
+              {hasCylinderDeactivation(form.truck_engine_info) && <p className="text-xs mt-1" style={{ color: '#B45309' }} data-testid="invoice-afm">Cylinder deactivation (AFM/DOD)</p>}
+            </Field>
             {/* The truck's (chassis) VIN - a reefer has none. Decode fills the truck fields. */}
             <Field label="VIN">
               <VinDecodeField value={form.vin} onChange={v => setField('vin', v)} testId="invoice-vin"
                 inputStyle={inp} buttonStyle={{ background: ORANGE, color: '#fff', borderRadius: 8, padding: '0 14px', fontSize: 13, fontWeight: 600 }}
-                onDecoded={d => { if (d.year) setField('truck_year', d.year); if (d.make) setField('truck_make', d.make); if (d.model) setField('truck_model', d.model) }} />
+                onDecoded={d => { if (d.year) setField('truck_year', d.year); if (d.make) setField('truck_make', d.make); if (d.model) setField('truck_model', d.model); setField('truck_engine', d.engine ?? ''); setField('truck_engine_info', d.engine_info ?? '') }} />
             </Field>
             <Field label="Odometer (miles)"><input style={inp} value={form.vehicle_odometer} onChange={e => setField('vehicle_odometer', e.target.value)} placeholder="Truck / trailer miles (optional)" inputMode="numeric" /></Field>
           </div>

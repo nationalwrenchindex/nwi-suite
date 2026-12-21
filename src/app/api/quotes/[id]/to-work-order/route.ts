@@ -18,6 +18,7 @@ import { parseDiscount } from '@/lib/document-discount'
 import { serviceCallColumns, serviceCallOf, writeToleratingServiceCall } from '@/lib/service-call'
 import { odometerCarry, odometerRefusal, writeToleratingOdometer } from '@/lib/odometer'
 import { parseExemption } from '@/lib/tax-exemption'
+import { ldVehicleCarryFor } from '@/lib/vehicle-detail'
 
 export const dynamic = 'force-dynamic'
 
@@ -76,6 +77,7 @@ export async function POST(
   // The service call fee the customer agreed to (migration 180), copied with how it was
   // taxed. Only when there is one; a quote without one converts exactly as before.
   const call = serviceCallOf(quote as Record<string, unknown>)
+  const vehicleCarry = await ldVehicleCarryFor(supabase, quote as Record<string, unknown>)
   const { data: wo, error: insertErr } = await insertWithWorkOrderNumber(supabase, 'work_orders', user.id, work_order_number =>
     writeToleratingServiceCall<Record<string, unknown>, Record<string, unknown>>({
       user_id:              user.id,
@@ -83,6 +85,9 @@ export async function POST(
       status:               'open',
       customer_id:          quote.customer_id ?? null,
       vehicle_id:           quote.vehicle_id  ?? null,
+      // The vehicle as it was (migration 202, lib/vehicle-detail): the source's recorded
+      // engine, trim and the rest, the vehicle filling only what it left empty.
+      ...vehicleCarry,
       // The quote's notes are what the customer agreed to, so they become the job
       // description rather than the internal tech notes.
       job_description:      quote.notes ?? null,
