@@ -17,6 +17,9 @@ export type DecodedVehicle = {
   make:   string
   model:  string
   engine: string | null
+  /** NHTSA "Other Engine Info" - where cylinder deactivation (AFM/DOD) is stated
+   *  (lib/vehicle-detail). Null when NHTSA gives none. */
+  engine_info: string | null
 }
 
 export type VinDecodeResult =
@@ -73,5 +76,6 @@ export async function decodeVin(rawVin: string): Promise<VinDecodeResult> {
   if (engineModel)  engine += engineModel
   engine = engine.trim()
 
-  return { ok: true, vehicle: { vin, year, make, model, engine: engine || null } }
+  const engineInfo = field(results, 'Other Engine Info')
+  return { ok: true, vehicle: { vin, year, make, model, engine: engine || null, engine_info: engineInfo || null } }
 }

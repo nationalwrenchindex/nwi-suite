@@ -46,6 +46,7 @@ import { cleanProcedure, recentQwFix } from '@/lib/hd/procedures'
 import {
   DiscountEditor, draftFrom, discountFromDraft, type DiscountDraft,
 } from '@/components/shared/DiscountEditor'
+import { hasCylinderDeactivation } from '@/lib/vehicle-detail'
 
 const ORANGE  = '#FF6600'
 const BLUE    = '#2969B0'
@@ -349,6 +350,8 @@ export default function QuoteForm({ initial = null, savedQwFix = null, draft = f
     payment_terms: '',
     unit_number: '', unit_manufacturer: '', unit_model: '', unit_serial: '', unit_year: '',
     truck_make: '', truck_model: '', truck_year: '', vin: '',
+    // The decoded engine (migration 202, lib/vehicle-detail).
+    truck_engine: '', truck_engine_info: '',
     // The readings at THIS service (migrations 179 + 183): the reefer unit's hour meter
     // and the truck or trailer's odometer. Optional; blank records none and prints none.
     unit_hours: '', vehicle_odometer: '',
@@ -1192,6 +1195,8 @@ export default function QuoteForm({ initial = null, savedQwFix = null, draft = f
       truck_make:        form.truck_make || null,
       truck_model:       form.truck_model || null,
       truck_year:        form.truck_year || null,
+      truck_engine:      form.truck_engine.trim() || null,
+      truck_engine_info: form.truck_engine_info.trim() || null,
       vin:               form.vin || null,
       // The readings, as typed: the route parses them and refuses one it cannot read.
       // A new quote sends a key only when there is a reading; an edit always sends
@@ -1677,12 +1682,18 @@ export default function QuoteForm({ initial = null, savedQwFix = null, draft = f
             <Field label="Truck Year">
               <input style={inp} value={form.truck_year} onChange={e => setField('truck_year', e.target.value)} placeholder="e.g. 2020" />
             </Field>
+            {/* The decoded engine (lib/vehicle-detail) - editable; carried to the work order
+                and the invoice. The decode's engine info says when it deactivates cylinders. */}
+            <Field label="Engine">
+              <input style={inp} value={form.truck_engine} onChange={e => setField('truck_engine', e.target.value)} placeholder="e.g. 14.8L 6-cyl Diesel" data-testid="quote-engine" />
+              {hasCylinderDeactivation(form.truck_engine_info) && <p className="text-xs mt-1" style={{ color: '#B45309' }} data-testid="quote-afm">Cylinder deactivation (AFM/DOD)</p>}
+            </Field>
             {/* The truck's (chassis) VIN - a reefer has none. Decode fills the truck
                 year / make / model above, which stay editable. */}
             <Field label="VIN">
               <VinDecodeField value={form.vin} onChange={v => setField('vin', v)} testId="quote-vin"
                 inputStyle={inp} buttonStyle={{ background: ORANGE, color: '#fff', borderRadius: 8, padding: '0 14px', fontSize: 13, fontWeight: 600 }}
-                onDecoded={d => { if (d.year) setField('truck_year', d.year); if (d.make) setField('truck_make', d.make); if (d.model) setField('truck_model', d.model) }} />
+                onDecoded={d => { if (d.year) setField('truck_year', d.year); if (d.make) setField('truck_make', d.make); if (d.model) setField('truck_model', d.model); setField('truck_engine', d.engine ?? ''); setField('truck_engine_info', d.engine_info ?? '') }} />
             </Field>
             {/* The truck or trailer's odometer at this service - the warranty record.
                 Optional; carries to the work order and the invoice. */}

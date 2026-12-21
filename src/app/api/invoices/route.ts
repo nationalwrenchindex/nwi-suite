@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase/server'
 import { vehicleFromSnapshot } from '@/lib/unit-removal'
 import { discountForWrite, isMissing165Column, MIGRATION_165_MESSAGE } from '@/lib/document-discount'
 import { exemptionForWrite, isMissing198Column, MIGRATION_198_MESSAGE } from '@/lib/tax-exemption'
+import { ldVehicleCarryFor } from '@/lib/vehicle-detail'
 
 const INVOICE_SELECT = `
   *,
@@ -130,6 +131,8 @@ export async function POST(request: NextRequest) {
       ...(serviceCallFromBody(body as Record<string, unknown>) ?? {}),
       ...(exemptionIn.value ? { tax_exemption: exemptionIn.value } : {}),
   }
+  // The vehicle as it is today (migration 202, lib/vehicle-detail), frozen on the invoice.
+  Object.assign(invoiceRow, await ldVehicleCarryFor(supabase, invoiceRow as Record<string, unknown>))
 
   let { data, error } = await supabase
     .from('invoices')

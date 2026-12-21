@@ -32,6 +32,7 @@ import { quickwrenchMoney, partsCostTotal, type QwJob } from '@/lib/quickwrench-
 import { readLaborEstimate } from '@/lib/labor-estimate'
 import { exemptSettings, exemptionForWrite, isMissing198Column, MIGRATION_198_MESSAGE } from '@/lib/tax-exemption'
 import { recordLaborAdjustments, type AdjustmentResult } from '@/lib/labor-adjustments'
+import { ldVehicleCarryFor } from '@/lib/vehicle-detail'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -316,6 +317,9 @@ export async function POST(req: NextRequest) {
         status:               quoteStatus,
         customer_id:          customerId,
         vehicle_id:           vehicleId,
+        // The vehicle as it is today (migration 202, lib/vehicle-detail); QuickWrench's
+        // own engine wins over the vehicle row's.
+        ...(await ldVehicleCarryFor(supabase, { vehicle_id: vehicleId, vehicle_engine: vehicle.engine || null })),
         vehicle_engine:       vehicle.engine || null,
         job_category:         jobCategoryLabel,
         job_subtype:          jobSubtype,

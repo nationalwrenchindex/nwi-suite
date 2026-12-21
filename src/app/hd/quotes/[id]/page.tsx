@@ -14,6 +14,7 @@ import { discountPrintLabel, parseDiscount } from '@/lib/document-discount'
 import { exemptionPrintLine, parseExemption } from '@/lib/tax-exemption'
 import { cleanProcedure } from '@/lib/hd/procedures'
 import { viewedLine } from '@/lib/document-views'
+import { engineLine } from '@/lib/vehicle-detail'
 
 const ORANGE = '#FF6600'
 const BLUE   = '#2969B0'
@@ -162,6 +163,7 @@ export default async function QuoteDetailPage({ params }: { params: Promise<{ id
                 </p>
               )}
               {q.vin && <p className="text-sm" style={{ color: 'var(--paper-muted)' }}>VIN: {q.vin}</p>}
+              {engineLine(q.truck_engine, q.truck_engine_info) && <p className="text-sm" style={{ color: 'var(--paper-muted)' }} data-testid="quote-engine">Engine: {engineLine(q.truck_engine, q.truck_engine_info)}</p>}
               {/* The readings at this service (179 + 183). None recorded, no line. */}
               {formatUnitHours(q.unit_hours) && <p className="text-sm" style={{ color: 'var(--paper-muted)' }} data-testid="quote-hours">Hours: {formatUnitHours(q.unit_hours)}</p>}
               {formatOdometer(q.vehicle_odometer) && <p className="text-sm" style={{ color: 'var(--paper-muted)' }} data-testid="quote-odometer-print">Odometer: {formatOdometer(q.vehicle_odometer)} mi</p>}

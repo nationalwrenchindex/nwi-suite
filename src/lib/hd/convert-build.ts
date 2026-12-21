@@ -53,7 +53,7 @@ export async function buildWorkOrderInvoice(supabase: SupabaseClient, userId: st
   //
   // And the unit year, truck fields and VIN, which reached the work order only from
   // migration 159 on.
-  const UNIT_FROM_QUOTE = ['unit_year', 'truck_make', 'truck_model', 'truck_year', 'vin'] as const
+  const UNIT_FROM_QUOTE = ['unit_year', 'truck_make', 'truck_model', 'truck_year', 'vin', 'truck_engine', 'truck_engine_info'] as const
   // Read whenever the work order came from a quote: besides these fills, the quote's
   // notes, email and service address reach the invoice below (invoiceCarryFromQuote).
   let sourceQuote: Record<string, unknown> | null = null

@@ -26,6 +26,7 @@ import { serviceCallBuckets, serviceCallColumns, serviceCallOf, writeToleratingS
 import { odometerCarry } from '@/lib/odometer'
 import { returnRefusal } from '@/lib/invoice-work-order-hold'
 import { exemptSettings, isMissing198Column, MIGRATION_198_MESSAGE, parseExemption } from '@/lib/tax-exemption'
+import { ldVehicleCarryFor } from '@/lib/vehicle-detail'
 
 export const dynamic = 'force-dynamic'
 
@@ -328,12 +329,16 @@ export async function POST(
     sourceQuote = (sq ?? null) as Record<string, unknown> | null
   }
 
+  const vehicleCarry = await ldVehicleCarryFor(supabase, wo as Record<string, unknown>)
   const invoiceInsert = {
     user_id:          user.id,
     invoice_number,
     invoice_date:     today,
     customer_id:      wo.customer_id ?? null,
     vehicle_id:       wo.vehicle_id  ?? null,
+    // The vehicle as it was (migration 202, lib/vehicle-detail): the source's recorded
+    // engine, trim and the rest, the vehicle filling only what it left empty.
+    ...vehicleCarry,
     line_items:       money.line_items,
     // Before the discount, as invoices.subtotal has always meant; the discount and
     // the total after it are their own columns.

@@ -18,6 +18,7 @@ import { discountForWrite, isMissing165Column, MIGRATION_165_MESSAGE } from '@/l
 import { allocateForWorkOrder, partLinesFromJson } from '@/lib/inventory/ledger'
 import { exemptionForWrite, isMissing198Column, MIGRATION_198_MESSAGE } from '@/lib/tax-exemption'
 import { vehicleFromSnapshot } from '@/lib/unit-removal'
+import { ldVehicleOnChange } from '@/lib/vehicle-detail'
 
 export const dynamic = 'force-dynamic'
 
@@ -173,6 +174,9 @@ export async function PATCH(
       .select(WORK_ORDER_SELECT)
       .single())),
   )
+  // A changed vehicle re-takes the snapshot (migration 202, lib/vehicle-detail).
+  if ('vehicle_id' in updates) Object.assign(updates, await ldVehicleOnChange(supabase, 'work_orders', id, updates.vehicle_id))
+
   let { data, error } = await write(updates)
 
   // Before 184: a reading is refused with the migration named, never dropped silently.

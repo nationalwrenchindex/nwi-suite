@@ -10,6 +10,7 @@ import { isMissingServiceCallColumn, serviceCallFee, serviceCallFromBody, MIGRAT
 import { odometerFromBody, withoutMissingOdometer } from '@/lib/odometer'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { vehicleFromSnapshot } from '@/lib/unit-removal'
+import { ldVehicleCarryFor } from '@/lib/vehicle-detail'
 
 async function genQuoteNumber(supabase: SupabaseClient, userId: string): Promise<string> {
   const year   = new Date().getFullYear()
@@ -224,6 +225,8 @@ export async function POST(req: NextRequest) {
     ...(serviceCall ?? {}),
   }
   if (taxBreakdown) insertData.tax_breakdown = taxBreakdown
+  // The vehicle as it is today (migration 202, lib/vehicle-detail), frozen on the quote.
+  Object.assign(insertData, await ldVehicleCarryFor(supabase, insertData))
   if (!discount.skip && discount.value) insertData.discount = discount.value
   if (exemptionIn.value) insertData.tax_exemption = exemptionIn.value
   if (body.po_number) insertData.po_number = String(body.po_number)

@@ -17,6 +17,7 @@ import { WORK_ORDER_STATUSES, type WorkOrderStatus } from '@/types/work-orders'
 import { WORK_ORDER_SELECT, WORK_ORDER_PAGE_SIZE } from './list'
 import { discountForWrite, isMissing165Column, MIGRATION_165_MESSAGE } from '@/lib/document-discount'
 import { vehicleFromSnapshot } from '@/lib/unit-removal'
+import { ldVehicleCarryFor } from '@/lib/vehicle-detail'
 
 export const dynamic = 'force-dynamic'
 
@@ -148,6 +149,8 @@ export async function POST(request: NextRequest) {
   if (odometer.update.mileage_at_service != null) {
     (insert as Record<string, unknown>).mileage_at_service = odometer.update.mileage_at_service
   }
+  // The vehicle as it is today (migration 202, lib/vehicle-detail), frozen on the work order.
+  Object.assign(insert, await ldVehicleCarryFor(supabase, insert as Record<string, unknown>))
 
   const { data, error } = await insertWithWorkOrderNumber(supabase, 'work_orders', user.id, work_order_number =>
     writeToleratingMigration142<Record<string, unknown>, Record<string, unknown>>(

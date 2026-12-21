@@ -28,6 +28,7 @@ import { money } from '@/lib/format'
 import { textTone, tint } from '@/lib/hd/text-tone'
 import { photoUploadMessage, type PhotoUploadStage } from '@/lib/hd/photo-upload-errors'
 import { exemptionPrintLine, parseExemption } from '@/lib/tax-exemption'
+import { engineLine } from '@/lib/vehicle-detail'
 
 const HD_ORANGE = '#E85D24'
 
@@ -65,6 +66,9 @@ type WO = {
   truck_model?: string | null
   truck_year?: string | null
   vin?: string | null
+  // Migration 202: the decoded engine and its info (lib/vehicle-detail).
+  truck_engine?: string | null
+  truck_engine_info?: string | null
   // Loose JSONB shared with the PM checklists, so it is typed as unknown and read
   // defensively. The converter writes { unit_not_identified: true } into it when an
   // approved quote carried no serial and no VIN.
@@ -589,6 +593,7 @@ export default function WorkOrderDetail({ workOrder: wo, photos: initialPhotos, 
             // pair of numbers look like a bug.
             { label: 'Quoted Total', value: quotedTotalLabel },
             { label: 'Serial / VIN', value: [unitView.serial, unitView.vin].filter(Boolean).join(' / ') || '—' },
+            { label: 'Engine', value: engineLine(wo.truck_engine, wo.truck_engine_info) || '—' },
           ].map(({ label, value }) => (
             <div key={label}>
               <span className="text-xs uppercase tracking-wider block mb-0.5" style={{ color: 'var(--hd-text-faint)', fontSize: 10 }}>{label}</span>

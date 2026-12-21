@@ -29,6 +29,7 @@ import { exemptionPrintLine, parseExemption } from '@/lib/tax-exemption'
 import PrintProceduresToggle from './PrintProceduresToggle'
 import WorkPerformedPrint, { LineProcedurePrint } from '@/components/hd/WorkPerformedPrint'
 import { hasProcedures } from '@/lib/hd/procedures'
+import { engineLine } from '@/lib/vehicle-detail'
 
 const ORANGE = '#FF6600'
 const BLUE   = '#2969B0'
@@ -406,6 +407,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                   </p>
                 )}
                 {inv.vin && <p className="text-sm" style={{ color: 'var(--paper-muted)' }}>VIN: {inv.vin}</p>}
+                {engineLine((inv as Record<string, unknown>).truck_engine, (inv as Record<string, unknown>).truck_engine_info) && <p className="text-sm" style={{ color: 'var(--paper-muted)' }} data-testid="invoice-engine">Engine: {engineLine((inv as Record<string, unknown>).truck_engine, (inv as Record<string, unknown>).truck_engine_info)}</p>}
                 {/* Migration 183: the truck or trailer's odometer at this service, frozen. */}
                 {formatOdometer((inv as Record<string, unknown>).vehicle_odometer) && (
                   <p className="text-sm" style={{ color: 'var(--paper-muted)' }} data-testid="invoice-odometer">Odometer: {formatOdometer((inv as Record<string, unknown>).vehicle_odometer)} mi</p>

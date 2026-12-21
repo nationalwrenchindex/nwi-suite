@@ -64,6 +64,7 @@ import { hdTaxableBase } from '@/lib/hd/document-tax'
 import { hdExemptSettings } from '@/lib/hd/document-exemption'
 import { parseExemption } from '@/lib/tax-exemption'
 import { blocksFromJobs, blocksOrNull, cleanProcedure } from '@/lib/hd/procedures'
+import { hdEngineCarry } from '@/lib/vehicle-detail'
 
 /** A row out of hd_work_order_line_items. */
 export interface WorkOrderLineRow {
@@ -379,6 +380,8 @@ export function invoiceIdentityFromWorkOrder(wo: Record<string, unknown>): Recor
     truck_model:       wo.truck_model ?? null,
     truck_year:        wo.truck_year ?? null,
     vin:               wo.vin ?? null,
+    // The decoded engine and its info (migration 202, lib/vehicle-detail).
+    ...hdEngineCarry(wo),
     address_line1:     wo.address_line1 ?? null,
     address_line2:     wo.address_line2 ?? null,
     city:              wo.city ?? null,
