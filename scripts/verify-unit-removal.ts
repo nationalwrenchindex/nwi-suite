@@ -27,6 +27,7 @@ import {
   decideUnitRemoval, describeCounts, removeButtonLabel, deleteWarning, showsKeepHistory,
   snapshotPatch, vehicleFromSnapshot, readKeepHistory, LD_SNAPSHOT, HD_SNAPSHOT, KEEP_HISTORY_HELP,
 } from '../src/lib/unit-removal'
+import { EQUIPMENT_TYPES } from '../src/lib/hd/equipment/forms'
 
 loadEnv()
 
@@ -246,7 +247,7 @@ async function ld(): Promise<void> {
     `${mk(invApi.json.invoice)}/${mk(woApi.json.work_order)}/${mk(qApi.json.quote)}`)
   const custCopy = await fetch(`${BASE}/invoice/${invD2 ? (await one(`invoices?select=public_token&id=eq.${invD.id}`))?.public_token : ''}`)
   const copyText = custCopy.ok ? visibleText(await custCopy.text()) : ''
-  record('LD: the customer\'s invoice copy still prints the vehicle', copyText.includes('SMOKEMAKED'), custCopy.ok ? 'not on the page' : `-> ${custCopy.status}`)
+  record('LD: the customer\'s invoice copy still prints the vehicle', copyText.includes('SMOKEMAKED'), !custCopy.ok ? `-> ${custCopy.status}` : copyText.includes('SMOKEMAKED') ? 'printed' : 'not on the page')
 
   // 5) hand-logged service history refuses a delete
   const vH = await mkVeh('H')
@@ -299,7 +300,14 @@ async function hd(): Promise<void> {
     woR2?.unit_id === uR.id && invR2?.unit_id === uR.id && qR2?.unit_id === uR.id
     && woR2?.total_amount === woR.total_amount && invR2?.total === invR.total && qR2?.total === qR.total)
 
-  // pickers - the API every client picker reads, and the server-rendered ones
+  // pickers - the API every client picker reads, and the server-rendered ones. The
+  // page checks use a SEPARATE retired unit linked only to a quote: a work order on a
+  // retired unit rightly still shows its unit in the work-order list, so a unit with a
+  // work order cannot prove a picker left it out.
+  const uP = await mkUnit('P')
+  await copyReal('hd_quotes', 'quote_number', { fleet_account_id: fleet.id, unit_id: uP.id, customer_id: null, quote_number: `${MARK}-UR-Q-P-${TS}` })
+  const rP = await api('POST', `/api/hd/fleet-units/${uP.id}/remove`, { keepHistory: true })
+  record('HD: a second unit (one quote) is retired for the picker checks', rP.status === 200 && rP.json.action === 'retire', `-> ${rP.status} ${rP.json.action ?? rP.json.error}`)
   const ids = (x: unknown) => ((x ?? []) as Row[]).map(v => v.id)
   const list = await api('GET', `/api/hd/fleet-units?fleet_account_id=${fleet.id}&limit=50`)
   const srch = await api('GET', `/api/hd/fleet-units?search=${encodeURIComponent(`${MARK}-UR-`)}&sort=recent&limit=50`)
@@ -308,11 +316,13 @@ async function hd(): Promise<void> {
     && !ids(srch.json.units).includes(uR.id) && ids(srch.json.units).includes(uA.id))
   const retiredList = await api('GET', `/api/hd/fleet-units?fleet_account_id=${fleet.id}&retired=1`)
   record('HD: ?retired=1 lists only the retired unit', ids(retiredList.json.units).includes(uR.id) && !ids(retiredList.json.units).includes(uA.id))
-  for (const p of ['/hd/work-orders?new=1', '/hd/dot-inspections/new', '/hd/aerial-inspections/new', '/hd/equipment-inspections/new', `/hd/fleet-accounts/${fleet.id}`, '/hd/units/inspections']) {
+  for (const p of ['/hd/work-orders?new=1', '/hd/dot-inspections/new', '/hd/aerial-inspections/new?type=pre_use', `/hd/equipment-inspections/new?type=${EQUIPMENT_TYPES[0]}`, `/hd/fleet-accounts/${fleet.id}`, '/hd/units/inspections', `/hd/fleet-units?fleet_account_id=${fleet.id}`]) {
     const pg = await page(p)
-    record(`HD: ${p} renders without the retired unit`, pg.status === 200 && !pg.html.includes(String(uR.unit_number)) && pg.html.includes(String(uA.unit_number)),
-      `-> ${pg.status}, retired ${pg.html.includes(String(uR.unit_number)) ? 'SHOWN' : 'absent'}, live ${pg.html.includes(String(uA.unit_number)) ? 'shown' : 'ABSENT'}`)
+    record(`HD: ${p} renders without the retired unit`, pg.status === 200 && !pg.html.includes(String(uP.unit_number)) && pg.html.includes(String(uA.unit_number)),
+      `-> ${pg.status}, retired ${pg.html.includes(String(uP.unit_number)) ? 'SHOWN' : 'absent'}, live ${pg.html.includes(String(uA.unit_number)) ? 'shown' : 'ABSENT'}`)
   }
+  const fuRet = await page(`/hd/fleet-units?fleet_account_id=${fleet.id}&retired=1`)
+  record('HD: Fleet Units with the Retired filter shows it', fuRet.html.includes(String(uP.unit_number)) && !fuRet.html.includes(String(uA.unit_number)))
   const hubAll = await page('/hd/intel?view=units')
   const hubRet = await page('/hd/intel?view=retired')
   record('HD: Intel Hub hides it by default and shows it in the Retired view',
