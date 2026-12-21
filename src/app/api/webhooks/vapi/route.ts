@@ -756,7 +756,7 @@ async function handleBookAppointment(
     const { data: existing } = await svc
       .from('customers')
       .select('id')
-      .eq('user_id', userId)
+      .eq('user_id', userId).is('retired_at', null)
       .ilike('phone', `%${rawPhone.slice(-10)}%`)
       .limit(1)
 

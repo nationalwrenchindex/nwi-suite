@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
 
   if (kind === 'customers') {
     const existing = await fetchAllRows<{ fleet_name: string }>((from, to) =>
-      supabase.from('hd_fleet_accounts').select('fleet_name').eq('user_id', user.id).order('id').range(from, to))
+      supabase.from('hd_fleet_accounts').select('fleet_name').eq('user_id', user.id).is('retired_at', null).order('id').range(from, to))
     const have = new Set(existing.map(e => norm(e.fleet_name ?? '')))
     const skipped = [...notSaved]
     const insert: Array<Record<string, unknown>> = []

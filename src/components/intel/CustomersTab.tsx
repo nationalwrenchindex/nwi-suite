@@ -8,6 +8,7 @@ import type {
 import { SERVICE_TYPES } from '@/lib/scheduler'
 import { money } from '@/lib/format'
 import { RemoveUnitButton } from '@/components/units/RemoveUnitDialog'
+import { RemoveCustomerButton } from '@/components/units/RemoveCustomerDialog'
 
 // ─── Formatters ───────────────────────────────────────────────────────────────
 
@@ -435,11 +436,13 @@ function CustomerProfile({
   customerId,
   onClose,
   onUpdated,
+  onRemoved,
   slug,
 }: {
   customerId: string
   onClose: () => void
   onUpdated: (c: CustomerListItem) => void
+  onRemoved: (id: string) => void
   slug?: string
 }) {
   const [customer, setCustomer] = useState<Customer | null>(null)
@@ -571,6 +574,17 @@ function CustomerProfile({
           </div>
         )}
         <div className="flex items-center gap-2">
+          {customer?.retired_at && (
+            <span data-testid="customer-retired-badge" className="text-[10px] font-bold bg-white/10 text-white/50 rounded px-1.5 py-0.5">RETIRED</span>
+          )}
+          {!editMode && customer && (
+            <RemoveCustomerButton
+              product="ld"
+              customerId={customerId}
+              customerLabel={[customer.first_name, customer.last_name].filter(Boolean).join(' ')}
+              onDone={() => onRemoved(customerId)}
+            />
+          )}
           {!editMode && customer && (
             <button onClick={startEdit} className="text-xs border border-dark-border rounded-lg px-3 py-1.5 text-white/50 hover:text-white hover:border-white/30 transition-colors">Edit</button>
           )}
@@ -723,21 +737,24 @@ export default function CustomersTab({ slug }: { slug?: string }) {
   const [search,       setSearch]     = useState('')
   const [selectedId,   setSelectedId] = useState<string | null>(null)
   const [showAddForm,  setShowAddForm] = useState(false)
+  // The Retired filter: retired customers (lib/customer-removal) are listed only here.
+  const [showRetired,  setShowRetired] = useState(false)
   const searchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const fetchCustomers = useCallback(async (q?: string) => {
     setLoading(true); setError(null)
     try {
-      const url = q ? `/api/customers?search=${encodeURIComponent(q)}` : '/api/customers'
+      const qs  = new URLSearchParams({ ...(q ? { search: q } : {}), ...(showRetired ? { retired: '1' } : {}) })
+      const url = `/api/customers${qs.size ? `?${qs}` : ''}`
       const res = await fetch(url)
       const data = await res.json()
       if (!res.ok) throw new Error(data.error)
       setCustomers(data.customers ?? [])
     } catch (e) { setError(e instanceof Error ? e.message : 'Failed') }
     finally { setLoading(false) }
-  }, [])
+  }, [showRetired])
 
-  useEffect(() => { fetchCustomers() }, [fetchCustomers])
+  useEffect(() => { fetchCustomers(search || undefined) }, [fetchCustomers]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function handleSearchChange(val: string) {
     setSearch(val)
@@ -785,6 +802,15 @@ export default function CustomersTab({ slug }: { slug?: string }) {
           <AddCustomerForm onCreated={handleCustomerCreated} />
         )}
 
+        <button
+          type="button"
+          data-testid="customers-retired-filter"
+          onClick={() => { setShowRetired(s => !s); setSelectedId(null) }}
+          className="self-start text-xs text-white/40 hover:text-white/70 transition-colors mb-2"
+        >
+          {showRetired ? 'Showing retired customers - show active' : 'Show retired customers'}
+        </button>
+
         {/* List */}
         <div className="flex-1 overflow-y-auto space-y-1 pr-1">
           {loading && <div className="text-white/30 text-sm text-center py-10">Loading…</div>}
@@ -826,6 +852,7 @@ export default function CustomersTab({ slug }: { slug?: string }) {
             customerId={selectedId}
             onClose={() => setSelectedId(null)}
             onUpdated={handleCustomerUpdated}
+            onRemoved={id => { setCustomers(prev => prev.filter(x => x.id !== id)); setSelectedId(null) }}
             slug={slug}
           />
         </div>

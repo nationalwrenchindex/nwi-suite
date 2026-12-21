@@ -69,7 +69,7 @@ export async function findCustomerMatch(
   const pk = phoneKey(input.phone)
   if (pk) {
     const { data } = await supabase.from('customers').select(cols)
-      .eq('user_id', userId).ilike('phone', digitsPattern(pk)).limit(100)
+      .eq('user_id', userId).is('retired_at', null).ilike('phone', digitsPattern(pk)).limit(100)
     pool.push(...((data ?? []) as MatchCandidate[]))
   }
   const ek = emailKey(input.email)
@@ -77,7 +77,7 @@ export async function findCustomerMatch(
     // ILIKE so case does not matter; _ and % in an address are escaped, and the rule
     // compares exactly anyway.
     const { data } = await supabase.from('customers').select(cols)
-      .eq('user_id', userId).ilike('email', ek.replace(/[\\%_]/g, m => '\\' + m)).limit(100)
+      .eq('user_id', userId).is('retired_at', null).ilike('email', ek.replace(/[\\%_]/g, m => '\\' + m)).limit(100)
     pool.push(...((data ?? []) as MatchCandidate[]))
   }
   const seen = new Set<string>()

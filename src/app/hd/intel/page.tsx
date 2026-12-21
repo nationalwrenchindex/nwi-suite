@@ -7,6 +7,7 @@ import { tint } from '@/lib/hd/text-tone'
 import { getPMDateStatus, isPmAlert } from '@/lib/hd/pm-due'
 import { retiredScope } from '@/app/api/hd/fleet-units/list'
 import UnitRemoveControl from './UnitRemoveControl'
+import CustomerRemoveControl from './CustomerRemoveControl'
 
 export const metadata = { title: 'Intel Hub — NWI HD Suite' }
 
@@ -29,12 +30,17 @@ export default async function IntelHubPage({
   // The Retired filter. Retired units (hd_units.active = false, lib/unit-removal) are
   // hidden from every other view, search included.
   const retiredView = view === 'retired' && !q
+  // The customers' Retired filter (lib/customer-removal): retired fleet accounts show
+  // only on view=retired_customers.
+  const retiredCustomers = view === 'retired_customers'
+  const customerRemoved = params.customer_removed === 'retire' ? 'retired' : params.customer_removed === 'delete' ? 'deleted' : null
 
   // Fleet accounts with unit counts
   const { data: accounts } = await supabase
     .from('hd_fleet_accounts')
     .select('id, fleet_name, contact_name, contact_phone, contact_email, address, created_at')
     .eq('user_id', user.id)
+    .filter('retired_at', retiredCustomers ? 'not.is' : 'is', null)
     .order('fleet_name')
 
   // Units — filtered by search query
@@ -164,9 +170,10 @@ export default async function IntelHubPage({
       {!q && !selectedUnitId && (
         <div className="flex items-center gap-1 mb-5 border-b" style={{ borderColor: 'var(--hd-border)' }}>
           {[
-            { key: 'accounts', label: 'Fleet Accounts', count: (accounts ?? []).length },
+            { key: 'accounts', label: 'Fleet Accounts', count: retiredCustomers ? null : (accounts ?? []).length },
             { key: 'units',    label: 'All Units',      count: view === 'retired' ? null : (units ?? []).length },
-            { key: 'retired',  label: 'Retired',        count: retiredCount ?? 0 },
+            { key: 'retired',  label: 'Retired Units',  count: retiredCount ?? 0 },
+            { key: 'retired_customers', label: 'Retired Customers', count: retiredCustomers ? (accounts ?? []).length : null },
           ].map(tab => (
             <Link
               key={tab.key}
@@ -349,12 +356,20 @@ export default async function IntelHubPage({
         </div>
       )}
 
-      {/* Fleet accounts view */}
-      {!q && !selectedUnitId && view === 'accounts' && (
-        <div>
+      {customerRemoved && (
+        <p data-testid="customer-removed-notice" className="text-sm rounded-lg px-4 py-3 mb-5" style={{ background: 'var(--hd-card)', border: '1px solid var(--hd-border)', color: 'var(--hd-text-muted)' }}>
+          {customerRemoved === 'retired'
+            ? 'Customer retired. It is off every picker; its units and documents are untouched.'
+            : 'Customer deleted. Nothing was on file for it.'}
+        </p>
+      )}
+
+      {/* Fleet accounts view (and the Retired Customers filter) */}
+      {!q && !selectedUnitId && (view === 'accounts' || retiredCustomers) && (
+        <div data-testid={retiredCustomers ? 'retired-customers' : undefined}>
           {!accounts || accounts.length === 0 ? (
             <div className="py-20 text-center rounded-xl" style={{ background: 'var(--hd-card)', border: '1px solid var(--hd-border)' }}>
-              <p className="text-sm mb-2" style={{ color: 'var(--hd-text-faint)' }}>No fleet accounts yet</p>
+              <p className="text-sm mb-2" style={{ color: 'var(--hd-text-faint)' }}>{retiredCustomers ? 'No retired customers' : 'No fleet accounts yet'}</p>
               <Link href="/hd/fleet-accounts?new=1" className="text-xs" style={{ color: 'var(--hd-accent-text)' }}>
                 + Add your first fleet account
               </Link>
@@ -443,6 +458,7 @@ export default async function IntelHubPage({
                         >
                           Edit
                         </Link>
+                        <CustomerRemoveControl accountId={String(acct.id)} label={String(acct.fleet_name ?? '')} />
                       </div>
                     </div>
                   </div>

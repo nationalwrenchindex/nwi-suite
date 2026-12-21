@@ -100,7 +100,7 @@ export async function logHDCustomer(params: LogParams): Promise<string | null> {
       const { data } = await svc
         .from('customers')
         .select('id')
-        .eq('user_id', params.userId)
+        .eq('user_id', params.userId).is('retired_at', null)
         .ilike('email', emailPattern)
         .limit(1)
       if (data && data[0]) existingId = data[0].id as string
@@ -109,7 +109,7 @@ export async function logHDCustomer(params: LogParams): Promise<string | null> {
       const { data } = await svc
         .from('customers')
         .select('id, phone')
-        .eq('user_id', params.userId)
+        .eq('user_id', params.userId).is('retired_at', null)
         .not('phone', 'is', null)
       // Compare the last TEN digits, not the whole string. Matching in full meant
       // "+18635550100" and "863-555-0100" read as different people, so this function

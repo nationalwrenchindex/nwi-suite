@@ -50,6 +50,15 @@ export async function GET(req: NextRequest) {
     rowsQuery  = rowsQuery.or(matches)
     countQuery = countQuery.or(matches)
   }
+  // A retired customer (lib/customer-removal) is off every picker this route feeds;
+  // ?retired=1 lists ONLY retired ones, for the Intel Hub's Retired filter.
+  if (sp.get('retired') === '1') {
+    rowsQuery  = rowsQuery.not('retired_at', 'is', null)
+    countQuery = countQuery.not('retired_at', 'is', null)
+  } else {
+    rowsQuery  = rowsQuery.is('retired_at', null)
+    countQuery = countQuery.is('retired_at', null)
+  }
 
   const [{ data, error }, { count }] = await Promise.all([
     rowsQuery

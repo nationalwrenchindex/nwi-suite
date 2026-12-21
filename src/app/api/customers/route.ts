@@ -35,6 +35,9 @@ export async function GET(request: NextRequest) {
     .is('vehicles.retired_at', null)
     .order('last_name', { ascending: true })
     .range(offset, offset + limit - 1)
+  // A retired customer (lib/customer-removal) is off every picker this list feeds.
+  // ?retired=1 lists ONLY retired customers - the Intel Hub's Retired filter.
+  query = sp.get('retired') === '1' ? query.not('retired_at', 'is', null) : query.is('retired_at', null)
 
   if (search) {
     // Search across name, COMPANY, phone, email.

@@ -37,7 +37,7 @@ async function resolveCustomer(
     const { data } = await supabase
       .from('customers')
       .select('id, phone')
-      .eq('user_id', userId)
+      .eq('user_id', userId).is('retired_at', null)
       .not('phone', 'is', null)
     const hit = (data ?? []).find(
       c => String(c.phone ?? '').replace(/\D/g, '').slice(-10) === wantDigits,

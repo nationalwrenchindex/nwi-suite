@@ -1,5 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { createServiceClient } from '@/lib/supabase/service'
+import { loadOwnedCustomer, customerRemovalSummary, removeCustomer } from '@/lib/customer-removal-server'
 import { customerExemptionForWrite, isMissing198Column, MIGRATION_198_MESSAGE } from '@/lib/tax-exemption'
 
 type RouteContext = { params: Promise<{ id: string }> }
@@ -105,6 +107,10 @@ export async function PUT(request: NextRequest, { params }: RouteContext) {
 }
 
 // ─── DELETE /api/customers/[id] ───────────────────────────────────────────────
+// This used to delete the row outright - and with it, by CASCADE, every vehicle and
+// its service history. It now goes through the one customer-removal rule
+// (lib/customer-removal.ts): it deletes ONLY a customer with nothing on file, and
+// answers 409 with the counts otherwise. Retiring is POST /api/customers/[id]/remove.
 export async function DELETE(_req: NextRequest, { params }: RouteContext) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -112,16 +118,19 @@ export async function DELETE(_req: NextRequest, { params }: RouteContext) {
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const { id } = await params
+  const svc = createServiceClient()
+  const c   = await loadOwnedCustomer(svc, 'ld', id, user.id)
+  if (!c) return NextResponse.json({ error: 'Customer not found' }, { status: 404 })
 
-  const { error } = await supabase
-    .from('customers')
-    .delete()
-    .eq('id', id)
-    .eq('user_id', user.id)
-
-  if (error) {
-    console.error('[DELETE /api/customers/[id]]', error)
-    return NextResponse.json({ error: error.message }, { status: 500 })
+  try {
+    const summary = await customerRemovalSummary(svc, c)
+    if (summary.action !== 'delete') {
+      return NextResponse.json({ ...summary, error: summary.action === 'retire' ? `Not deleted. ${summary.reason}` : summary.reason }, { status: 409 })
+    }
+    await removeCustomer(svc, c, user.id)
+  } catch (e) {
+    console.error('[DELETE /api/customers/[id]]', e)
+    return NextResponse.json({ error: e instanceof Error ? e.message : 'Could not delete the customer' }, { status: 500 })
   }
 
   return NextResponse.json({ success: true })

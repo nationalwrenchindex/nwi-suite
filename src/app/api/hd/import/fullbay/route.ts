@@ -63,7 +63,7 @@ export async function POST(req: NextRequest) {
   // 1,000-row cap: a plain select stopped at 1,000, so a re-import of a larger shop did not
   // recognise the rest and inserted them again. If that read fails, nothing is imported.
   const [{ data: existingFleets }, { data: existingUnits }, existingWOs] = await Promise.all([
-    supabase.from('hd_fleet_accounts').select('id, fleet_name').eq('user_id', user.id),
+    supabase.from('hd_fleet_accounts').select('id, fleet_name').eq('user_id', user.id).is('retired_at', null),
     supabase.from('hd_units').select('id, unit_number, fleet_account_id').eq('user_id', user.id),
     fetchAllRows<{ work_order_number: string }>((from, to) =>
       supabase.from('hd_work_orders').select('id, work_order_number').eq('user_id', user.id)

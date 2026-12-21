@@ -51,7 +51,7 @@ export default async function NewDOTInspectionPage({
     supabase
       .from('hd_fleet_accounts')
       .select('id, fleet_name')
-      .eq('user_id', user.id)
+      .eq('user_id', user.id).is('retired_at', null)
       .order('fleet_name'),
     supabase
       .from('hd_invoices')

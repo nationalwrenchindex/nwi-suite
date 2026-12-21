@@ -109,7 +109,7 @@ async function resolveFleet(supabase: SupabaseClient, userId: string, d: Documen
   const name = s(d.company_name) || s(d.customer_name)
   if (!name) return null
   const accounts = await fetchAllRows<FleetRow>((from, to) =>
-    supabase.from('hd_fleet_accounts').select('id, fleet_name').eq('user_id', userId).order('id').range(from, to))
+    supabase.from('hd_fleet_accounts').select('id, fleet_name').eq('user_id', userId).is('retired_at', null).order('id').range(from, to))
   const same = accounts.filter(a => normName(a.fleet_name) === normName(name))
   if (same.length === 1) return same[0].id
   if (same.length > 1) { out.notices.push(FLEET_NAME_AMBIGUOUS_NOTICE(name)); return null }
