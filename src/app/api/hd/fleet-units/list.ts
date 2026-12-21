@@ -21,6 +21,20 @@ export const FLEET_UNIT_LIST_SELECT = `
 
 export const FLEET_UNIT_PAGE_SIZE = 50
 
+/**
+ * Retired units (hd_units.active = false, lib/unit-removal) are off every list and
+ * picker by default; ?retired=1 shows ONLY them, for the Retired filter. Null counts as
+ * in service, the same reading as the serial index (migration 161).
+ */
+export function wantsRetired(v: string | string[] | null | undefined): boolean {
+  return v === '1'
+}
+type ActiveFilterable = { eq(c: string, v: boolean): unknown; not(c: string, op: string, v: boolean): unknown }
+export function retiredScope<Q>(q: Q, retired: boolean): Q {
+  const b = q as unknown as ActiveFilterable
+  return (retired ? b.eq('active', false) : b.not('active', 'is', false)) as Q
+}
+
 // ?search= - unit number, serial or BM number contains the text. Escaped the same way
 // the labor library search is (lib/hd/labor-library), so % _ , ( ) in the text are
 // literal, never a wildcard or a broken or() filter.

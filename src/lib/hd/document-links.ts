@@ -132,7 +132,8 @@ async function resolveUnit(supabase: SupabaseClient, userId: string, fleetId: st
   const view = documentUnitView(d, null)
   const units = await fetchAllRows<UnitRow>((from, to) =>
     supabase.from('hd_units').select('id, unit_number, serial_number, model, fleet_account_id')
-      .eq('user_id', userId).eq('fleet_account_id', fleetId).order('id').range(from, to))
+      // A retired unit is never linked to a new document (lib/unit-removal).
+      .eq('user_id', userId).eq('fleet_account_id', fleetId).not('active', 'is', false).order('id').range(from, to))
 
   // By unit number on this customer: the fleet's own number for the machine.
   const byNumber = view.number ? units.filter(u => normUnitNumber(u.unit_number) === normUnitNumber(view.number)) : []

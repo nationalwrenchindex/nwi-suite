@@ -58,6 +58,7 @@ export default function FleetUnitList({
   fleetAccountName,
   scopedAccountId,
   categories,
+  retired = false,
 }: {
   initialRows:      FleetUnitListRow[]
   total:            number
@@ -65,6 +66,8 @@ export default function FleetUnitList({
   fleetAccountName: string | null
   scopedAccountId:  string | null
   categories:       EquipmentCategory[]   // every category, inactive included
+  /** The Retired filter: page through retired units only. */
+  retired?:         boolean
 }) {
   // On /reefer there is no per-unit inspection history (DOT / aerial / equipment).
   const reeferSurface = isReeferSurfacePath(usePathname())
@@ -97,6 +100,7 @@ export default function FleetUnitList({
         offset: String(rows.length),
       })
       if (fleetAccountId) params.set('fleet_account_id', fleetAccountId)
+      if (retired) params.set('retired', '1')
 
       const res  = await fetch(`/api/hd/fleet-units?${params}`)
       const body = await res.json()

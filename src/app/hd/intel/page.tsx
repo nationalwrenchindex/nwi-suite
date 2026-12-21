@@ -5,6 +5,8 @@ import { money } from '@/lib/format'
 import { tint } from '@/lib/hd/text-tone'
 // The PM rule lives in lib/hd/pm-due so the fleet manager dashboard reads the same one.
 import { getPMDateStatus, isPmAlert } from '@/lib/hd/pm-due'
+import { retiredScope } from '@/app/api/hd/fleet-units/list'
+import UnitRemoveControl from './UnitRemoveControl'
 
 export const metadata = { title: 'Intel Hub — NWI HD Suite' }
 
@@ -23,6 +25,10 @@ export default async function IntelHubPage({
   const params = await searchParams
   const q      = typeof params.q === 'string' ? params.q.trim() : ''
   const view   = typeof params.view === 'string' ? params.view : 'accounts'
+  const removed = params.removed === 'retire' ? 'retired' : params.removed === 'delete' ? 'deleted' : null
+  // The Retired filter. Retired units (hd_units.active = false, lib/unit-removal) are
+  // hidden from every other view, search included.
+  const retiredView = view === 'retired' && !q
 
   // Fleet accounts with unit counts
   const { data: accounts } = await supabase
@@ -32,10 +38,11 @@ export default async function IntelHubPage({
     .order('fleet_name')
 
   // Units — filtered by search query
-  let unitsQuery = supabase
+  const UNIT_COLS = 'id, unit_number, manufacturer, model, unit_type, status, total_hours, serial_number, next_pm_due_hours, last_pm_date, last_pm_type, fleet_account_id, active'
+  let unitsQuery = retiredScope(supabase
     .from('hd_units')
-    .select('id, unit_number, manufacturer, model, unit_type, status, total_hours, serial_number, next_pm_due_hours, last_pm_date, last_pm_type, fleet_account_id')
-    .eq('user_id', user.id)
+    .select(UNIT_COLS)
+    .eq('user_id', user.id), retiredView)
     .order('unit_number')
 
   if (q) {
@@ -45,9 +52,15 @@ export default async function IntelHubPage({
   }
 
   const { data: units } = await unitsQuery.limit(50)
+  const { count: retiredCount } = await supabase
+    .from('hd_units').select('id', { count: 'exact', head: true })
+    .eq('user_id', user.id).eq('active', false)
 
-  // Unit detail panel
+  // Unit detail panel - read by id, so a retired unit (absent from the lists) still opens.
   const selectedUnitId = typeof params.unit === 'string' ? params.unit : null
+  const { data: selectedUnitRow } = selectedUnitId ? await supabase
+    .from('hd_units').select(UNIT_COLS).eq('id', selectedUnitId).eq('user_id', user.id).maybeSingle()
+    : { data: null }
   const { data: unitPMs } = selectedUnitId ? await supabase
     .from('hd_pm_checklists')
     .select('id, pm_type, completed_at, flagged_items, alarm_codes_found, battery_cca')
@@ -68,7 +81,7 @@ export default async function IntelHubPage({
     .limit(20)
     : { data: null }
 
-  const selectedUnit = selectedUnitId ? (units ?? []).find(u => u.id === selectedUnitId) : null
+  const selectedUnit = selectedUnitRow ?? null
 
   // Account → unit count map
   const accountUnitMap: Record<string, number> = {}
@@ -152,7 +165,8 @@ export default async function IntelHubPage({
         <div className="flex items-center gap-1 mb-5 border-b" style={{ borderColor: 'var(--hd-border)' }}>
           {[
             { key: 'accounts', label: 'Fleet Accounts', count: (accounts ?? []).length },
-            { key: 'units',    label: 'All Units',      count: (units ?? []).length },
+            { key: 'units',    label: 'All Units',      count: view === 'retired' ? null : (units ?? []).length },
+            { key: 'retired',  label: 'Retired',        count: retiredCount ?? 0 },
           ].map(tab => (
             <Link
               key={tab.key}
@@ -168,7 +182,7 @@ export default async function IntelHubPage({
                   : { background: 'var(--hd-border)', color: 'var(--hd-text-faint)' }
                 }
               >
-                {tab.count}
+                {tab.count ?? '…'}
               </span>
               {view === tab.key && (
                 <span className="absolute bottom-0 left-0 right-0 h-0.5 rounded-t" style={{ background: HD_ORANGE }} />
@@ -176,6 +190,14 @@ export default async function IntelHubPage({
             </Link>
           ))}
         </div>
+      )}
+
+      {removed && !selectedUnitId && (
+        <p data-testid="unit-removed-notice" className="text-sm rounded-lg px-4 py-3 mb-5" style={{ background: 'var(--hd-card)', border: '1px solid var(--hd-border)', color: 'var(--hd-text-muted)' }}>
+          {removed === 'retired'
+            ? 'Unit retired. It is off every job picker; its past work stays on file.'
+            : 'Unit deleted. Its documents stay on file and still show the unit they were for.'}
+        </p>
       )}
 
       {/* Unit detail panel */}
@@ -207,8 +229,16 @@ export default async function IntelHubPage({
                   {selectedUnit.total_hours ? ` · ${Number(selectedUnit.total_hours).toLocaleString()} hrs` : ''}
                 </p>
               </div>
-              <div className="flex gap-2 flex-wrap">
-                {(() => {
+              <div className="flex gap-2 flex-wrap items-center">
+                {selectedUnit.active === false && (
+                  <span data-testid="unit-retired-badge" className="text-xs font-bold px-2.5 py-1 rounded-full" style={{ background: 'var(--hd-border)', color: 'var(--hd-text-muted)' }}>RETIRED</span>
+                )}
+                <UnitRemoveControl
+                  unitId={String(selectedUnit.id)}
+                  unitLabel={[selectedUnit.unit_number, selectedUnit.manufacturer, selectedUnit.model].filter(Boolean).join(' · ')}
+                  retired={selectedUnit.active === false}
+                />
+                {selectedUnit.active !== false && (() => {
                   const hoursUntil = selectedUnit.next_pm_due_hours !== null && selectedUnit.total_hours !== null
                     ? Number(selectedUnit.next_pm_due_hours) - Number(selectedUnit.total_hours)
                     : null
@@ -423,6 +453,19 @@ export default async function IntelHubPage({
         </div>
       )}
 
+      {/* Retired units - the Retired filter */}
+      {!q && !selectedUnitId && view === 'retired' && (
+        <div data-testid="retired-units">
+          {(units ?? []).length === 0 ? (
+            <div className="py-20 text-center rounded-xl" style={{ background: 'var(--hd-card)', border: '1px solid var(--hd-border)' }}>
+              <p className="text-sm" style={{ color: 'var(--hd-text-faint)' }}>No retired units</p>
+            </div>
+          ) : (
+            <UnitGrid units={units ?? []} />
+          )}
+        </div>
+      )}
+
       {/* All units view */}
       {!q && !selectedUnitId && view === 'units' && (
         <div>
@@ -453,6 +496,7 @@ type UnitRow = {
   next_pm_due_hours: unknown
   last_pm_date: unknown
   fleet_account_id: unknown
+  active?: unknown
 }
 
 function UnitGrid({ units }: { units: UnitRow[] }) {
@@ -481,6 +525,11 @@ function UnitGrid({ units }: { units: UnitRow[] }) {
                 {u.unit_number as string}
               </p>
               <div className="flex flex-col items-end gap-1 flex-shrink-0">
+                {u.active === false && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full" style={{ background: 'var(--hd-border)', color: 'var(--hd-text-muted)' }}>
+                    RETIRED
+                  </span>
+                )}
                 {isOverdue && (
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full" style={{ background: '#EF444420', color: 'var(--hd-negative)' }}>
                     PM OVERDUE

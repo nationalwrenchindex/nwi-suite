@@ -3,7 +3,7 @@ import { revalidatePath } from 'next/cache'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import PartsComingSoon from '@/components/hd/PartsComingSoon'
-import { FLEET_UNIT_LIST_SELECT, FLEET_UNIT_PAGE_SIZE, type FleetUnitListRow } from '@/app/api/hd/fleet-units/list'
+import { FLEET_UNIT_LIST_SELECT, FLEET_UNIT_PAGE_SIZE, retiredScope, wantsRetired, type FleetUnitListRow } from '@/app/api/hd/fleet-units/list'
 import {
   describeUnit, findSerialHolder, ilikeLiteral, isSerialUniqueViolation, type SerialHolder,
 } from '@/app/api/hd/fleet-units/serials'
@@ -139,14 +139,16 @@ export default async function FleetUnitsPage({
   // unit at once would quietly drop the rest off the bottom of the table. The
   // header total comes from its own exact/head count carrying the same fleet
   // filter, so it reports the real number however few rows this page carries.
-  let unitsQuery = supabase
+  // Retired units are hidden unless the Retired filter is on, and then only they show.
+  const showRetired = wantsRetired(params.retired)
+  let unitsQuery = retiredScope(supabase
     .from('hd_units')
     .select(FLEET_UNIT_LIST_SELECT)
-    .eq('user_id', user.id)
-  let unitsCountQuery = supabase
+    .eq('user_id', user.id), showRetired)
+  let unitsCountQuery = retiredScope(supabase
     .from('hd_units')
     .select('id', { count: 'exact', head: true })
-    .eq('user_id', user.id)
+    .eq('user_id', user.id), showRetired)
   if (fleetAccountId) {
     unitsQuery      = unitsQuery.eq('fleet_account_id', fleetAccountId)
     unitsCountQuery = unitsCountQuery.eq('fleet_account_id', fleetAccountId)
@@ -294,7 +296,15 @@ export default async function FleetUnitsPage({
           <p className="text-xs uppercase tracking-widest mb-1" style={{ color: 'var(--hd-text-faint)' }}>{reeferSurface ? 'Reefer' : 'HD Suite'}</p>
           <h1 className="font-condensed font-bold text-3xl text-white tracking-wide">{reeferSurface ? 'REEFER UNITS' : 'FLEET UNITS'}</h1>
           <p className="text-sm mt-1" style={{ color: 'var(--hd-text-faint)' }}>
-            {unitTotal.toLocaleString()} unit{unitTotal !== 1 ? 's' : ''}
+            {unitTotal.toLocaleString()} {showRetired ? 'retired ' : ''}unit{unitTotal !== 1 ? 's' : ''}
+            {' · '}
+            <Link
+              data-testid="fleet-units-retired-filter"
+              href={`?${new URLSearchParams({ ...(fleetAccountId ? { fleet_account_id: fleetAccountId } : {}), ...(showRetired ? {} : { retired: '1' }) })}`}
+              className="underline"
+            >
+              {showRetired ? 'show units in service' : 'show retired units'}
+            </Link>
           </p>
           {fleetAccountName && (
             <p className="text-sm mt-1" style={{ color: 'var(--hd-text-faint)' }}>
@@ -510,7 +520,8 @@ export default async function FleetUnitsPage({
           the new fleet's pages onto them. unitTotal is in the key so adding a unit
           re-seeds the list too. */}
       <FleetUnitList
-        key={`${fleetAccountId ?? 'all'}:${unitTotal}`}
+        key={`${fleetAccountId ?? 'all'}:${showRetired ? 'retired' : 'active'}:${unitTotal}`}
+        retired={showRetired}
         initialRows={unitRows}
         total={unitTotal}
         fleetAccountId={fleetAccountId}

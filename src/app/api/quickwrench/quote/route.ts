@@ -112,6 +112,7 @@ async function resolveVehicle(
       .from('vehicles')
       .select('id')
       .eq('customer_id', customerId)
+      .is('retired_at', null)
       .eq('vin', vin)
       .limit(1)
     if (existing && existing.length > 0) return existing[0].id

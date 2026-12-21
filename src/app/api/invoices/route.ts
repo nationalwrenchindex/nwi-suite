@@ -3,6 +3,7 @@ import { isMissingTaxBreakdownColumn, withoutTaxBreakdown } from '@/lib/tax'
 import { missingMigration142Column, withoutMigration142Columns } from '@/lib/migration-142'
 import { isMissingServiceCallColumn, serviceCallFee, serviceCallFromBody, MIGRATION_180_MESSAGE } from '@/lib/service-call'
 import { createClient } from '@/lib/supabase/server'
+import { vehicleFromSnapshot } from '@/lib/unit-removal'
 import { discountForWrite, isMissing165Column, MIGRATION_165_MESSAGE } from '@/lib/document-discount'
 import { exemptionForWrite, isMissing198Column, MIGRATION_198_MESSAGE } from '@/lib/tax-exemption'
 
@@ -55,7 +56,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: error.message }, { status: 500 })
   }
 
-  return NextResponse.json({ invoices: data ?? [] })
+  // A deleted vehicle still prints from the invoice's own snapshot (lib/unit-removal).
+  return NextResponse.json({ invoices: (data ?? []).map(vehicleFromSnapshot) })
 }
 
 // ─── POST /api/invoices ───────────────────────────────────────────────────────

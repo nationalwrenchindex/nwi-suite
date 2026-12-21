@@ -101,6 +101,7 @@ export default async function HDDashboardPage({
       .select('id, unit_number, manufacturer, model, status, total_hours, next_pm_due_hours, last_pm_date, last_pm_type', { count: 'exact' })
       .eq('user_id', user.id)
       .eq('status', 'active')
+      .not('active', 'is', false) // retired units are not in the fleet count or PM alerts
       .order('unit_number')
       .limit(20),
 
@@ -145,7 +146,8 @@ export default async function HDDashboardPage({
       .from('hd_units')
       .select('total_hours, next_pm_due_hours')
       .eq('user_id', user.id)
-      .eq('status', 'active'),
+      .eq('status', 'active')
+      .not('active', 'is', false),
   ])
 
   const mtdRevenue = (invoices ?? []).reduce((s, i) => s + Number(i.total_amount ?? 0), 0)

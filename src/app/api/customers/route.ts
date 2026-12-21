@@ -31,6 +31,8 @@ export async function GET(request: NextRequest) {
     .from('customers')
     .select(CUSTOMER_LIST_SELECT)
     .eq('user_id', user.id)
+    // The vehicle count is of vehicles still in service; retired ones are off the books.
+    .is('vehicles.retired_at', null)
     .order('last_name', { ascending: true })
     .range(offset, offset + limit - 1)
 

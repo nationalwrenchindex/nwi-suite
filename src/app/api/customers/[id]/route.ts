@@ -15,7 +15,7 @@ const CUSTOMER_FULL_SELECT = `
 
 // ─── GET /api/customers/[id] ──────────────────────────────────────────────────
 // Returns customer with all vehicles + full service history, ordered by date desc
-export async function GET(_req: NextRequest, { params }: RouteContext) {
+export async function GET(req: NextRequest, { params }: RouteContext) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
 
@@ -23,12 +23,15 @@ export async function GET(_req: NextRequest, { params }: RouteContext) {
 
   const { id } = await params
 
-  const { data, error } = await supabase
+  // Every job form picks its vehicle from this list, so a retired vehicle is left out.
+  // The Intel Hub asks for them (?include_retired=1) to show its Retired filter.
+  let customerQuery = supabase
     .from('customers')
     .select(CUSTOMER_FULL_SELECT)
     .eq('id', id)
     .eq('user_id', user.id)
-    .single()
+  if (req.nextUrl.searchParams.get('include_retired') !== '1') customerQuery = customerQuery.is('vehicles.retired_at', null)
+  const { data, error } = await customerQuery.single()
 
   if (error || !data) {
     return NextResponse.json({ error: 'Customer not found' }, { status: 404 })

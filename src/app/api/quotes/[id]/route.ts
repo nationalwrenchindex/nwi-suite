@@ -11,6 +11,7 @@ import { isMissingServiceCallColumn, serviceCallFee, serviceCallFromBody, MIGRAT
 import { odometerFromBody, withoutMissingOdometer } from '@/lib/odometer'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { splitCustomerName } from '@/lib/customer-name'
+import { vehicleFromSnapshot } from '@/lib/unit-removal'
 
 const QUOTE_SELECT = `
   *,
@@ -80,7 +81,7 @@ export async function GET(
     return NextResponse.json({ error: 'Quote not found.' }, { status: 404 })
   }
 
-  return NextResponse.json({ quote })
+  return NextResponse.json({ quote: vehicleFromSnapshot(quote) })
 }
 
 // ─── PUT ──────────────────────────────────────────────────────────────────────

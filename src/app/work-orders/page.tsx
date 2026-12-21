@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import AppNav from '@/components/layout/AppNav'
 import WorkOrderList from './WorkOrderList'
 import { WORK_ORDER_SELECT, WORK_ORDER_PAGE_SIZE } from '@/app/api/work-orders/list'
+import { vehicleFromSnapshot } from '@/lib/unit-removal'
 import type { WorkOrder } from '@/types/work-orders'
 
 export const metadata = { title: 'Work Orders — National Wrench Index Suite™' }
@@ -75,7 +76,7 @@ export default async function WorkOrdersPage() {
         </div>
 
         <WorkOrderList
-          initialRows={(rows ?? []) as unknown as WorkOrder[]}
+          initialRows={(rows ?? []).map(vehicleFromSnapshot) as unknown as WorkOrder[]}
           total={count ?? 0}
         />
       </main>

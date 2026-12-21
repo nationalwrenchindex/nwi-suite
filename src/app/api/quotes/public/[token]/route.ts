@@ -5,6 +5,7 @@
 import { NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { customerLines } from '@/lib/customer-copy'
+import { vehicleFromSnapshot } from '@/lib/unit-removal'
 
 const QUOTE_SELECT = `
   id, quote_number, status, public_token,
@@ -17,6 +18,7 @@ const QUOTE_SELECT = `
   customer_response_note,
   customer:customers(id, first_name, last_name, phone),
   vehicle:vehicles(id, year, make, model, vin),
+  vehicle_year, vehicle_make, vehicle_model, vehicle_vin, vehicle_engine, vehicle_trim,
   user_id
 `
 
@@ -31,11 +33,13 @@ export async function GET(
 
   const serviceClient = createServiceClient()
 
-  const { data: quote, error } = await serviceClient
+  const { data: quoteRow, error } = await serviceClient
     .from('quotes')
     .select(QUOTE_SELECT)
     .eq('public_token', token)
     .single()
+  // A deleted vehicle still prints from the quote's own snapshot (lib/unit-removal).
+  const quote = quoteRow ? vehicleFromSnapshot(quoteRow) : quoteRow
 
   if (error || !quote) {
     return NextResponse.json({ error: 'Quote not found.' }, { status: 404 })

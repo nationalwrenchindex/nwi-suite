@@ -46,6 +46,7 @@ export default async function NewDOTInspectionPage({
       .from('hd_units')
       .select('id, unit_number, manufacturer, model, serial_number, fleet_account_id, year, total_hours')
       .eq('user_id', user.id)
+      .not('active', 'is', false) // a retired unit is off every picker (lib/unit-removal)
       .order('unit_number'),
     supabase
       .from('hd_fleet_accounts')

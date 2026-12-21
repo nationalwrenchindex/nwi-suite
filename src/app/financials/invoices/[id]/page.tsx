@@ -5,6 +5,7 @@ import InvoiceInProgressClient from './InvoiceInProgressClient'
 import FinalizedInvoiceClient from './FinalizedInvoiceClient'
 import type { Invoice } from '@/types/financials'
 import { readWorkOrderHold } from '@/lib/invoice-work-order-hold'
+import { vehicleFromSnapshot } from '@/lib/unit-removal'
 
 export const metadata = { title: 'Invoice — National Wrench Index Suite™' }
 
@@ -43,7 +44,8 @@ export default async function InvoiceDetailPage({
 
   if (error || !invoice) notFound()
 
-  const inv = invoice as unknown as Invoice
+  // A deleted vehicle still prints from the invoice's own snapshot (lib/unit-removal).
+  const inv = vehicleFromSnapshot(invoice) as unknown as Invoice
   const p        = profile as { business_name?: string; full_name?: string; average_mpg?: number | null; fuel_type?: string | null; business_type?: string | null }
   const bizName  = p.business_name ?? ''
   const techName = p.full_name     ?? bizName

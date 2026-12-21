@@ -20,6 +20,7 @@ export default async function ReeferPage() {
     .select('id, unit_number, manufacturer, model, status, refrigerant_type, total_hours')
     .eq('user_id', user.id)
     .eq('status', 'active')
+    .not('active', 'is', false) // retired units are off the books
     .order('unit_number')
 
   return (

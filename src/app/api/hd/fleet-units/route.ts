@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
-import { FLEET_UNIT_LIST_SELECT, FLEET_UNIT_PAGE_SIZE, FLEET_UNIT_SEARCH_MAX, fleetUnitSearchFilter } from './list'
+import { FLEET_UNIT_LIST_SELECT, FLEET_UNIT_PAGE_SIZE, FLEET_UNIT_SEARCH_MAX, fleetUnitSearchFilter, retiredScope, wantsRetired } from './list'
 
 export const dynamic = 'force-dynamic'
 
@@ -10,6 +10,8 @@ export const dynamic = 'force-dynamic'
 // route answers exactly as before (by unit number, then id):
 //   search=<text>  unit number, serial or BM number contains it.
 //   sort=recent    most recently updated first (updated_at, then created_at), id last.
+//   retired=1      ONLY retired units (the Retired filter). Without it retired units are
+//                  left out - every picker in the suite reads this route.
 //
 // Gated on authentication only, deliberately: /hd/fleet-units itself has no tier
 // check, so requiring one here would let a tech see the first page of their own
@@ -29,15 +31,16 @@ export async function GET(req: NextRequest) {
   const offset         = Number(sp.get('offset') ?? 0)
   const search         = (sp.get('search') ?? '').trim().slice(0, FLEET_UNIT_SEARCH_MAX)
   const recent         = sp.get('sort') === 'recent'
+  const retired        = wantsRetired(sp.get('retired'))
 
-  let rowsQuery = supabase
+  let rowsQuery = retiredScope(supabase
     .from('hd_units')
     .select(FLEET_UNIT_LIST_SELECT)
-    .eq('user_id', user.id)
-  let countQuery = supabase
+    .eq('user_id', user.id), retired)
+  let countQuery = retiredScope(supabase
     .from('hd_units')
     .select('id', { count: 'exact', head: true })
-    .eq('user_id', user.id)
+    .eq('user_id', user.id), retired)
 
   // Filter on the raw id, exactly as the page does: combined with the user_id
   // scope, a foreign or bogus id simply returns nothing.

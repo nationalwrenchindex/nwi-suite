@@ -46,6 +46,8 @@ export async function GET() {
       )
     `)
     .in('customer_id', customerIds)
+    // A retired vehicle gets no service-due alerts.
+    .is('retired_at', null)
     .order('make', { ascending: true })
 
   if (vErr) {
