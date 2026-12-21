@@ -38,6 +38,8 @@ export async function generateMetadata(
     .from('hd_quotes')
     .select('quote_number, user_id')
     .eq('public_token', token)
+    // A draft (lib/hd/quote-draft) never reaches the customer.
+    .eq('is_autosave', false)
     .maybeSingle()
 
   const number = (data?.quote_number as string | null) ?? 'Quote'
@@ -57,7 +59,7 @@ export default async function HDPublicQuotePage(
 
   const sc = createServiceClient()
   // With migration 178's service call fee when the database has it, without it before.
-  const read = (cols: string) => sc.from('hd_quotes').select(cols).eq('public_token', token).maybeSingle()
+  const read = (cols: string) => sc.from('hd_quotes').select(cols).eq('public_token', token).eq('is_autosave', false).maybeSingle()
   let { data, error } = await read(`${HD_QUOTE_PUBLIC_SELECT}, ${HD_QUOTE_PUBLIC_SELECT_178_COLUMNS}, user_id`)
   if (error && /service_call/.test(error.message)) ({ data, error } = await read(`${HD_QUOTE_PUBLIC_SELECT}, user_id`))
 

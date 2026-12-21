@@ -95,6 +95,8 @@ export async function mintQuoteToken(quoteId: string, userId: string): Promise<s
     .update({ public_token: token })
     .eq('id', quoteId)
     .eq('user_id', userId)
+    // A draft (lib/hd/quote-draft) is never given a customer link.
+    .eq('is_autosave', false)
     .is('public_token', null)
     .select('public_token')
     .maybeSingle()

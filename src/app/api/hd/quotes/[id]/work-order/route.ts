@@ -66,6 +66,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     .select('*')
     .eq('id', id)
     .eq('user_id', user.id)
+    // A draft (lib/hd/quote-draft) never becomes a work order: it is not a quote yet.
+    .eq('is_autosave', false)
     .single()
 
   if (readErr || !quote) return NextResponse.json({ error: 'Quote not found.' }, { status: 404 })

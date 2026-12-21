@@ -61,6 +61,7 @@ export async function POST(
     .from('hd_quotes')
     .select(CONVERSION_SELECT)
     .eq('public_token', token)
+    .eq('is_autosave', false)
     .maybeSingle()
 
   if (readErr) {

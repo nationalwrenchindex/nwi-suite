@@ -71,6 +71,8 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     .select('status, fleet_account_id, unit_id, customer_name, customer_phone, customer_email, address_line1, address_line2, city, state, zip, unit_number, unit_manufacturer, unit_model, unit_year, unit_serial')
     .eq('id', id)
     .eq('user_id', user.id)
+    // A draft (lib/hd/quote-draft) is written only through its own route.
+    .eq('is_autosave', false)
     .maybeSingle()
   if (!current) return NextResponse.json({ error: 'Not found' }, { status: 404 })
   if (!isQuoteEditable(current.status)) {
@@ -119,6 +121,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     .update(row)
     .eq('id', id)
     .eq('user_id', user.id)
+    .eq('is_autosave', false)
     .in('status', EDITABLE_QUOTE_STATUSES as unknown as string[])
     .select()
     .maybeSingle()

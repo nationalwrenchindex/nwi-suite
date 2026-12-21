@@ -3,6 +3,8 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { checkHDAccess, reeferStandaloneCan } from '@/lib/hd-access'
 import QuoteListActions from './QuoteListActions'
+import QuoteDraftList from './QuoteDraftList'
+import { visibleQuoteDrafts, quoteDraftSummary } from '@/lib/hd/quote-draft'
 import { money } from '@/lib/format'
 
 const ORANGE = '#FF6600'
@@ -36,10 +38,22 @@ export default async function QuotesPage() {
     .from('hd_quotes')
     .select('id, quote_number, customer_name, unit_manufacturer, unit_model, total, status, created_at, valid_until')
     .eq('user_id', user.id)
+    // Drafts (lib/hd/quote-draft) are not quotes: their own group below, never counted.
+    .eq('is_autosave', false)
     .order('created_at', { ascending: false })
     .limit(200)
 
   const rows = quotes ?? []
+
+  const { data: draftRows } = await supabase
+    .from('hd_quotes')
+    .select('id, customer_name, unit_id, unit_number, unit_manufacturer, unit_model, unit_serial, truck_make, truck_model, vin, complaint, diagnosis, work_performed, notes, line_items, created_at')
+    .eq('user_id', user.id)
+    .eq('is_autosave', true)
+    .order('created_at', { ascending: false })
+    .limit(100)
+  const allDrafts = (draftRows ?? []) as Record<string, unknown>[]
+  const shownDrafts = visibleQuoteDrafts(allDrafts)
 
   return (
     <div style={{ background: '#F4F5F7', minHeight: '100dvh', padding: '24px 20px' }}>
@@ -66,6 +80,11 @@ export default async function QuotesPage() {
             New Quote
           </Link>
         </div>
+
+        <QuoteDraftList
+          drafts={shownDrafts.map(d => ({ id: String(d.id), customer_name: String(d.customer_name ?? ''), summary: quoteDraftSummary(d), created_at: String(d.created_at ?? '') }))}
+          hidden={allDrafts.length - shownDrafts.length}
+        />
 
         {/* Table */}
         <div style={{ background: '#FFFFFF', borderRadius: 12, border: '1px solid #E5E7EB', overflow: 'hidden' }}>

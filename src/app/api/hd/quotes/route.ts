@@ -49,6 +49,8 @@ export async function GET() {
     .from('hd_quotes')
     .select('id, quote_number, customer_name, unit_manufacturer, unit_model, total, status, created_at, valid_until')
     .eq('user_id', user.id)
+    // A draft (lib/hd/quote-draft) is not a quote: never listed, never in Financials.
+    .eq('is_autosave', false)
     .order('created_at', { ascending: false })
     .limit(200)
 
@@ -73,6 +75,17 @@ export async function POST(req: NextRequest) {
 
   if (!body.customer_name) {
     return NextResponse.json({ error: 'customer_name required' }, { status: 400 })
+  }
+
+  // SAVING A DRAFT (lib/hd/quote-draft): the draft row itself becomes this quote and
+  // takes its number now. Only a row that is still this shop's draft.
+  const draftId = typeof body.draft_id === 'string' && body.draft_id ? body.draft_id : null
+  delete body.draft_id
+  delete body.is_autosave
+  if (draftId) {
+    const { data: draft } = await supabase.from('hd_quotes').select('id')
+      .eq('id', draftId).eq('user_id', user.id).eq('is_autosave', true).maybeSingle()
+    if (!draft) return NextResponse.json({ error: 'That draft was already saved or discarded.' }, { status: 409 })
   }
 
   // company_name is a customers-table field, not an hd_quotes column — pull it out
@@ -152,11 +165,16 @@ export async function POST(req: NextRequest) {
     ...(exemption.value ? { tax_exemption: exemption.value } : {}),
   }
 
-  let { data, error } = await supabase
-    .from('hd_quotes')
-    .insert(quoteRow)
-    .select()
-    .single()
+  // A draft is UPDATED into the quote - is_autosave going false is what makes the 202
+  // trigger number it, and its date becomes today's. Anything else is inserted.
+  const writeQuote = (row: Record<string, unknown>) => draftId
+    ? supabase.from('hd_quotes')
+        .update({ ...row, is_autosave: false, quote_number: null, created_at: new Date().toISOString() })
+        .eq('id', draftId).eq('user_id', user.id).eq('is_autosave', true)
+        .select().single()
+    : supabase.from('hd_quotes').insert(row).select().single()
+
+  let { data, error } = await writeQuote(quoteRow)
 
   // Migration 183 not applied: a blank reading drops its key and the quote saves; a
   // typed one is refused with the reason rather than silently lost. Twice, because
@@ -165,7 +183,7 @@ export async function POST(req: NextRequest) {
     const r = withoutMissingReadings(quoteRow, error)
     if ('error' in r) return NextResponse.json({ error: r.error }, { status: 409 })
     quoteRow = r.row
-    ;({ data, error } = await supabase.from('hd_quotes').insert(quoteRow).select().single())
+    ;({ data, error } = await writeQuote(quoteRow))
   }
 
   // Migration 197 not applied: an empty write-up drops its key; a typed one is refused.
@@ -174,7 +192,7 @@ export async function POST(req: NextRequest) {
     if (r && 'error' in r) return NextResponse.json({ error: r.error }, { status: 409 })
     if (r) {
       quoteRow = r.row
-      ;({ data, error } = await supabase.from('hd_quotes').insert(quoteRow).select().single())
+      ;({ data, error } = await writeQuote(quoteRow))
     }
   }
 
@@ -184,11 +202,7 @@ export async function POST(req: NextRequest) {
   // are already correct -- so retry rather than cost the tech the quote they typed.
   if (error && isMissingTaxBreakdownColumn(error)) {
     console.error('[hd/quotes] tax_breakdown missing — run migration 140', error.message)
-    ;({ data, error } = await supabase
-      .from('hd_quotes')
-      .insert(withoutTaxBreakdown(quoteRow))
-      .select()
-      .single())
+    ;({ data, error } = await writeQuote(withoutTaxBreakdown(quoteRow)))
   }
 
   // Migration 142 adds hd_quotes.customer_id and is applied by hand, so there is a
@@ -203,11 +217,7 @@ export async function POST(req: NextRequest) {
     console.error('[hd/quotes] customer_id missing — run migration 142', error.message)
     const { customer_id: _drop, ...withoutLink } = withoutMigration142Columns(withoutTaxBreakdown(quoteRow))
     void _drop
-    ;({ data, error } = await supabase
-      .from('hd_quotes')
-      .insert(withoutLink)
-      .select()
-      .single())
+    ;({ data, error } = await writeQuote(withoutLink))
   }
 
   // Migration 153 adds hd_quotes.customer_po_number, and the quote form now sends it.
@@ -218,11 +228,7 @@ export async function POST(req: NextRequest) {
     console.error('[hd/quotes] customer_po_number missing - run migration 153', error.message)
     const { customer_po_number: _dropPo, ...withoutPo } = quoteRow as Record<string, unknown>
     void _dropPo
-    ;({ data, error } = await supabase
-      .from('hd_quotes')
-      .insert(withoutPo)
-      .select()
-      .single())
+    ;({ data, error } = await writeQuote(withoutPo))
   }
 
   // Migration 158 adds hd_quotes.fleet_account_id and unit_id. Same hand-applied
@@ -231,11 +237,7 @@ export async function POST(req: NextRequest) {
     console.error('[hd/quotes] fleet_account_id/unit_id missing - run migration 158', error.message)
     const { fleet_account_id: _f, unit_id: _u, ...withoutLinks } = quoteRow as Record<string, unknown>
     void _f; void _u
-    ;({ data, error } = await supabase
-      .from('hd_quotes')
-      .insert(withoutLinks)
-      .select()
-      .single())
+    ;({ data, error } = await writeQuote(withoutLinks))
   }
 
   // Migration 160 adds hd_quotes.tech_name. The quote saves without the tech rather
@@ -244,11 +246,7 @@ export async function POST(req: NextRequest) {
     console.error('[hd/quotes] tech_name missing - run migration 160', error.message)
     const { tech_name: _t, ...withoutTech } = quoteRow as Record<string, unknown>
     void _t
-    ;({ data, error } = await supabase
-      .from('hd_quotes')
-      .insert(withoutTech)
-      .select()
-      .single())
+    ;({ data, error } = await writeQuote(withoutTech))
   }
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })

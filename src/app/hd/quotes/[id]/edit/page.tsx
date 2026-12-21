@@ -28,6 +28,8 @@ export default async function EditQuotePage({ params }: { params: Promise<{ id: 
     .single()
 
   if (!q) notFound()
+  // A draft (lib/hd/quote-draft) is not a quote yet: it opens in its own form.
+  if (q.is_autosave === true) redirect(`/hd/quotes/new?draft=${id}`)
 
   // Locked quotes say WHY, on the page a tech lands on from an old link.
   if (!isQuoteEditable(q.status)) {
