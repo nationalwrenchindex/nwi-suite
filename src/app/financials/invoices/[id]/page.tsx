@@ -6,6 +6,7 @@ import FinalizedInvoiceClient from './FinalizedInvoiceClient'
 import type { Invoice } from '@/types/financials'
 import { readWorkOrderHold } from '@/lib/invoice-work-order-hold'
 import { vehicleFromSnapshot } from '@/lib/unit-removal'
+import PaymentsPanel from '@/components/payments/PaymentsPanel'
 
 export const metadata = { title: 'Invoice — National Wrench Index Suite™' }
 
@@ -63,6 +64,7 @@ export default async function InvoiceDetailPage({
         <AppNav businessName={bizName} businessType={businessType} workOrdersEnabled={profile.work_orders_enabled ?? false} />
         <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 py-6">
           <InvoiceInProgressClient invoice={inv} isDetailer={businessType === 'detailer'} workOrderHold={workOrderHold} />
+          <div className="mt-6"><PaymentsPanel doc="invoice" kind="ld" id={String(inv.id)} /></div>
         </main>
       </div>
     )
@@ -75,6 +77,7 @@ export default async function InvoiceDetailPage({
         <AppNav businessName={bizName} businessType={businessType} workOrdersEnabled={profile.work_orders_enabled ?? false} />
         <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 py-6">
           <FinalizedInvoiceClient invoice={inv} bizName={bizName} techName={techName} averageMpg={averageMpg} fuelType={fuelType} isDetailer={businessType === 'detailer'} />
+          <div className="mt-6"><PaymentsPanel doc="invoice" kind="ld" id={String(inv.id)} /></div>
         </main>
       </div>
     )

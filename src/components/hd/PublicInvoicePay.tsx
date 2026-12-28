@@ -27,6 +27,8 @@ import { invoiceJobGroups } from '@/lib/hd/work-order-jobs'
 import { Fragment } from 'react'
 import { exemptionPrintLine, parseExemption } from '@/lib/tax-exemption'
 import WorkPerformedPrint, { LineProcedurePrint } from '@/components/hd/WorkPerformedPrint'
+import InvoicePaymentsBlock, { PaidMark } from '@/components/payments/InvoicePaymentsBlock'
+import { paymentsSummary, diagnosticFeeSatisfied, type PaymentRow } from '@/lib/payments'
 
 // The light "document" palette HD invoices use, not the dark HD suite chrome.
 const BG     = '#F4F5F7'
@@ -71,6 +73,7 @@ interface Props {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   invoice:  Record<string, any>
   branding: PublicInvoiceBranding
+  payments?: PaymentRow[]
 }
 
 function fmt(n: number | string | null | undefined) {
@@ -85,7 +88,11 @@ function telHref(phone: string) {
   return `tel:${digits}`
 }
 
-export default function PublicInvoicePay({ invoice: inv, branding }: Props) {
+export default function PublicInvoicePay({ invoice: inv, branding, payments: paymentRows = [] }: Props) {
+  // Payments (203): null when there are none, and every line below prints as before.
+  const payments = paymentsSummary(Number(inv.total ?? 0), paymentRows)
+  const diagPaid = diagnosticFeeSatisfied(Number(inv.diagnostic_fee ?? 0), paymentRows)
+  const amountOwed = payments ? payments.balance : Number(inv.total ?? 0)
   // The SHOP's calendar date. Rendered on a UTC server, an invoice made at 11 pm
   // Eastern printed the next day; branding.state picks the shop's zone, and an explicit
   // zone also keeps the server and browser renders identical. See shop-time.ts.
@@ -137,7 +144,7 @@ export default function PublicInvoicePay({ invoice: inv, branding }: Props) {
 
   // The money rows between the lines and the total - one shared rule (lib/hd/invoice-print)
   // so the fleet manager's records print exactly what this copy prints.
-  const summaryRows = hdInvoiceSummaryRows(inv).map(r => ({ label: r.label, val: r.amount, testid: r.testid }))
+  const summaryRows = hdInvoiceSummaryRows(inv).map(r => ({ label: r.label, val: r.amount, testid: r.testid, paid: diagPaid && r.label === 'Diagnostic Fee' }))
 
   return (
     <div style={{ background: BG, color: TEXT, minHeight: '100dvh', padding: '16px 12px 40px' }}>
@@ -338,15 +345,16 @@ export default function PublicInvoicePay({ invoice: inv, branding }: Props) {
                     style={{ color: MUTED, borderBottom: '1px solid #F3F4F6' }}
                   >
                     {/* fmt(-25) is ONE text node: "-$25.00". */}
-                    <span>{r.label}</span><span>{fmt(r.val)}</span>
+                    <span>{r.label}{r.paid && <PaidMark />}</span><span>{fmt(r.val)}</span>
                   </div>
                 ))}
                 <div className="flex justify-between items-center py-3" style={{ borderTop: `2px solid ${ORANGE}`, marginTop: 4 }}>
                   <span className="font-bold text-base" style={{ color: TEXT }}>
-                    {isPaid ? 'TOTAL PAID' : isVoid ? 'TOTAL' : 'AMOUNT DUE'}
+                    {isPaid ? 'TOTAL PAID' : isVoid || payments ? 'TOTAL' : 'AMOUNT DUE'}
                   </span>
                   <span className="font-bold text-3xl" style={{ color: isVoid ? MUTED : ACCENT }}>{fmt(inv.total)}</span>
                 </div>
+                {payments && !isVoid && <InvoicePaymentsBlock summary={payments} ink={TEXT} muted={MUTED} />}
                 {/* Migration 198: why a bucket is untaxed, and the certificate it rests on. */}
                 {exemptionPrintLine(parseExemption((inv as Record<string, unknown>).tax_exemption)) && (
                   <p className="text-xs mt-2" style={{ color: MUTED }} data-testid="tax-exemption-line">
@@ -383,7 +391,7 @@ export default function PublicInvoicePay({ invoice: inv, branding }: Props) {
               className="w-full font-bold text-base rounded-lg py-3.5 cursor-not-allowed"
               style={{ background: '#F3F4F6', color: FAINT, border: `1px solid ${BORDER}` }}
             >
-              Pay {fmt(inv.total)} Online
+              Pay {fmt(amountOwed)} Online
             </button>
             <p className="text-xs mt-2" style={{ color: FAINT }}>Online payment coming soon</p>
 

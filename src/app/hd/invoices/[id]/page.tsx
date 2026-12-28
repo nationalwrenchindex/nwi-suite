@@ -30,6 +30,10 @@ import PrintProceduresToggle from './PrintProceduresToggle'
 import WorkPerformedPrint, { LineProcedurePrint } from '@/components/hd/WorkPerformedPrint'
 import { hasProcedures } from '@/lib/hd/procedures'
 import { engineLine } from '@/lib/vehicle-detail'
+import PaymentsPanel from '@/components/payments/PaymentsPanel'
+import InvoicePaymentsBlock, { PaidMark } from '@/components/payments/InvoicePaymentsBlock'
+import { paymentsSummary, diagnosticFeeSatisfied } from '@/lib/payments'
+import { listPayments } from '@/lib/payments-server'
 
 const ORANGE = '#FF6600'
 const BLUE   = '#2969B0'
@@ -89,6 +93,10 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
   ])
 
   if (!inv) notFound()
+  // Payments (203). None -> null, and the totals below print exactly as before.
+  const paymentRows = await listPayments(supabase, user.id, 'invoice', 'hd', String(inv.id)).catch(() => [])
+  const payments = paymentsSummary(Number(inv.total ?? 0), paymentRows)
+  const diagPaid = diagnosticFeeSatisfied(Number(inv.diagnostic_fee ?? 0), paymentRows)
   const { note: techCertNote } = await readTechCertNote(supabase, user.id)
   const compliance = complianceLines({
     refrigerationWork: documentDisclaimers(inv as Record<string, unknown>).epa608,
@@ -289,6 +297,9 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
         {canCustomerReturn(invRecord) && (
           <ReturnPartsPanel invoiceId={inv.id} invoiceNumber={inv.invoice_number} />
         )}
+
+        {/* Money received against this invoice (203) - shop only, hidden when printed. */}
+        <PaymentsPanel doc="invoice" kind="hd" id={String(inv.id)} />
 
         {/* The work order's saved QuickWrench results - shop only, hidden when printed. */}
         <DiagnosticReference snapshots={diagnosticSnapshots} variant="paper" jobLabels={diagnosticJobLabels} />
@@ -540,7 +551,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                   // One shared rule for every surface: a zero fee prints no row at
                   // all. The inline `> 0` checks that were here were correct but
                   // were the fourth copy of the rule.
-                  ...feeRows(inv as Record<string, unknown>).map(r => ({ label: r.label, val: r.amount })),
+                  ...feeRows(inv as Record<string, unknown>).map(r => ({ label: r.label, val: r.amount, paid: diagPaid && r.label === 'Diagnostic Fee' })),
                   ...extrasDisplayRows(extrasFromDocument(inv as Record<string, unknown>))
                     .map(r => ({ label: r.detail ? `${r.label} (${r.detail})` : r.label, val: r.amount })),
                   // Migration 168. Between the subtotal and the tax, and only when there is
@@ -562,15 +573,18 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                   ...(taxRows.length > 0
                     ? taxRows.filter(r => r.taxed && r.amount > 0).map(r => ({ label: r.text, val: r.amount }))
                     : Number(inv.tax_amount) > 0 ? [{ label: `Tax (${inv.tax_rate}%)`, val: inv.tax_amount }] : []),
-                ].map(r => (
+                ].map((r: { label: string; val: unknown; paid?: boolean }) => (
                   <div key={r.label} className="flex justify-between py-2 text-sm" style={{ color: 'var(--paper-muted)', borderBottom: '1px solid #F3F4F6' }}>
-                    <span>{r.label}</span><span>{fmt(r.val)}</span>
+                    <span>{r.label}{r.paid && <PaidMark />}</span><span>{fmt(r.val as number | null | undefined)}</span>
                   </div>
                 ))}
                 <div className="flex justify-between items-center py-3" style={{ borderTop: `2px solid ${ORANGE}`, marginTop: 4 }}>
-                  <span className="font-bold text-base" style={{ color: '#1A1A1A' }}>TOTAL DUE</span>
+                  {/* With payments the charge stays at full price as TOTAL and the balance
+                      is printed under it. Without, this line is exactly what it was. */}
+                  <span className="font-bold text-base" style={{ color: '#1A1A1A' }}>{payments ? 'TOTAL' : 'TOTAL DUE'}</span>
                   <span className="font-bold text-3xl" style={{ color: 'var(--paper-text)' }}>{fmt(inv.total)}</span>
                 </div>
+                {payments && <InvoicePaymentsBlock summary={payments} />}
                 {exemptionPrintLine(parseExemption((inv as Record<string, unknown>).tax_exemption)) && (
                   <p className="text-xs" style={{ color: 'var(--paper-muted)' }} data-testid="tax-exemption-line">
                     {exemptionPrintLine(parseExemption((inv as Record<string, unknown>).tax_exemption))}

@@ -13,6 +13,7 @@ import { pricingModeOf } from '@/components/shared/segments'
 import type { PhotoWithUrl } from '@/components/work-orders/WorkOrderPhotos'
 import { viewedLine } from '@/lib/document-views'
 import { vehicleFromSnapshot } from '@/lib/unit-removal'
+import PaymentsPanel from '@/components/payments/PaymentsPanel'
 
 export const metadata = { title: 'Work Order — National Wrench Index Suite™' }
 
@@ -155,6 +156,9 @@ export default async function WorkOrderDetailPage({
             tax_percent:    docDefaults.taxPct,
           }}
         />
+
+        {/* Money taken before the job is billed (203). Moves to the invoice at convert. */}
+        <div className="mt-6"><PaymentsPanel doc="work_order" kind="ld" id={String(wo.id)} /></div>
 
         {/* Segment-priced work orders get their money here instead. A legacy
             parent-priced record never shows this — it is one model or the other, and

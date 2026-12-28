@@ -29,6 +29,7 @@ import { textTone, tint } from '@/lib/hd/text-tone'
 import { photoUploadMessage, type PhotoUploadStage } from '@/lib/hd/photo-upload-errors'
 import { exemptionPrintLine, parseExemption } from '@/lib/tax-exemption'
 import { engineLine } from '@/lib/vehicle-detail'
+import PaymentsPanel from '@/components/payments/PaymentsPanel'
 
 const HD_ORANGE = '#E85D24'
 
@@ -733,6 +734,10 @@ export default function WorkOrderDetail({ workOrder: wo, photos: initialPhotos, 
           serial:       unitView.serial,
         }}
       />
+
+      {/* Money taken before the job is billed - a diagnostic fee, a deposit (203).
+          Moves to the invoice at convert. */}
+      <PaymentsPanel doc="work_order" kind="hd" id={workOrderId} />
 
       {/* The work order's tax exemption (migration 198), said the way the quote page and
           the printed documents say it - the tech sees why no tax is on a bucket before

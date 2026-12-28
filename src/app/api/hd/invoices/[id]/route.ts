@@ -16,6 +16,7 @@ import { loadHdShopExtras } from '@/lib/hd/hd-extras-load'
 import { hdLaborRateFrom } from '@/lib/hd/labor-rate'
 import { HD_INVOICE_STATUSES } from '../list'
 import { linkDocumentFleetAndUnit, type DocumentLinkInput } from '@/lib/hd/document-links'
+import { hasPayments } from '@/lib/payments-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -291,6 +292,10 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   const inv = stored as Record<string, unknown>
   if (!isDeletableDraft(inv)) {
     return NextResponse.json({ error: deleteRefusedMessage(inv), reason: 'permanent' }, { status: 409 })
+  }
+  // Money received against it (203) is history: deleting the invoice would orphan it.
+  if (await hasPayments(supabase, user.id, 'invoice', 'hd', id)) {
+    return NextResponse.json({ error: 'This invoice has payments recorded against it, so it cannot be deleted. Reverse the payments first if it was made in error.', reason: 'payments' }, { status: 409 })
   }
 
   // THE STOCK IT TOOK GOES BACK FIRST: the exact net the ledger holds for this

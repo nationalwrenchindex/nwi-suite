@@ -27,6 +27,7 @@ import { odometerCarry } from '@/lib/odometer'
 import { returnRefusal } from '@/lib/invoice-work-order-hold'
 import { exemptSettings, isMissing198Column, MIGRATION_198_MESSAGE, parseExemption } from '@/lib/tax-exemption'
 import { ldVehicleCarryFor } from '@/lib/vehicle-detail'
+import { repointToInvoice } from '@/lib/payments-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -492,6 +493,11 @@ export async function POST(
     .eq('user_id', user.id)
 
   if (lockErr) console.error('[work-orders/convert] lock failed', lockErr)
+
+  // Payments taken on the work order MOVE to the invoice - re-pointed, never copied, so
+  // the money counts once (lib/payments-server). A rebuilt invoice keeps its id, so
+  // payments already on it stay where they are.
+  await repointToInvoice(supabase, user.id, 'ld', id, String(invoice.id))
 
   return NextResponse.json(
     { invoice, invoice_id: invoice.id, ...(held ? { rebuilt: true } : {}) },
