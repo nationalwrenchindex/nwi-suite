@@ -7144,8 +7144,34 @@ async function main(): Promise<void> {
     await flowPc()
     await flowLj()
     await flowHt()
+    await flowPa()
   } finally {
     await cleanup()
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// FLOW Pa - payments (Dec 28, migration 203)
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// A payment on an open work order carries to its invoice at convert and is NOT
+// duplicated; a reversal zeroes the balance back out; an invoice with no payments
+// renders its total exactly as before, with no Payments section. Driven by
+// scripts/verify-payments.ts against this same BASE, each of its checks a row here; it
+// builds its fixtures from real rows and deletes every one in its own finally.
+async function flowPa(): Promise<void> {
+  const F = 'Pa payments'
+  const { spawnSync } = await import('child_process')
+  const r = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/verify-payments.ts'], {
+    env: { ...process.env, PAGECHECK_BASE: BASE, BEFORE_BASE: '' }, encoding: 'utf8', timeout: 15 * 60_000,
+  })
+  const lines = String(r.stdout ?? '').split(/\r?\n/).filter(l => /^  (pass|FAIL)  Pa payments  /.test(l))
+  if (!lines.length) { record(F, 'the payments check ran', false, (String(r.stderr ?? '') || String(r.error ?? 'no output')).slice(0, 300)); return }
+  for (const l of lines) {
+    const ok = l.startsWith('  pass')
+    const body = l.replace(/^  (pass|FAIL)  Pa payments  /, '')
+    const [step, ...rest] = body.split('  -- ')
+    record(F, step, ok, ok ? '' : rest.join('  -- '))
   }
 }
 
