@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { fillFromLookup, type PartLookup } from '@/lib/parts/line-fill'
 import { DEFAULT_HD_PARTS_MARKUP } from '@/lib/hd/parts-pricing'
 import {
   lineTotal,
@@ -61,7 +62,13 @@ interface DraftLine {
   card_name?: string
   /** The line's comment / procedure (migration 197). */
   detail?: string
+  /** The catalog part this line was looked up or picked as (migration 203). Cleared the
+   *  moment the part number is changed: a stale id would deduct the wrong part. */
+  part_id?: string | null
+  /** What the lookup found, shown quietly beside the number. Never saved. */
+  stock_note?: string
 }
+
 
 function fmt(n: number) { return `${money(n)}` }
 function num(v: string) { const n = parseFloat(v); return Number.isFinite(n) ? n : 0 }
@@ -102,6 +109,7 @@ function toDraft(l: WorkOrderLine, jobNumber: number): DraftLine {
     unit_price:     l.unit_price     == null ? '' : String(l.unit_price),
     markup_percent: l.markup_percent == null ? '' : String(l.markup_percent),
     detail:         String((l as WorkOrderLine & { detail?: string | null }).detail ?? ''),
+    part_id:        (l as WorkOrderLine & { part_id?: string | null }).part_id ?? null,
     ...cardLinkOf(l),
   }
 }
@@ -260,6 +268,11 @@ export default function WorkOrderLineItems({
       if (patch.description !== undefined && next.repair_item_id && !sameOperationName(next.description, next.card_name ?? '')) {
         next.repair_item_id = null
       }
+      // A new number is a new part: the old catalog link and its stock note go.
+      if (patch.part_number !== undefined && patch.part_number !== l.part_number) {
+        next.part_id = null
+        next.stock_note = undefined
+      }
       return next
     }))
     setDirty(true)
@@ -308,6 +321,29 @@ export default function WorkOrderLineItems({
     setNote(null)
   }
 
+  // PART # committed (blur): look it up and fill what is empty. Read only - the lookup
+  // writes nothing, and the line saves only when the tech saves it. Applied only if the
+  // number is still the one looked up, so a slow answer never lands on a newer number.
+  async function lookupPart(key: string, number: string) {
+    const n = number.trim()
+    if (!n) return
+    try {
+      const res = await fetch(`/api/parts/lookup?kind=hd&number=${encodeURIComponent(n)}`)
+      if (!res.ok) return
+      const r = await res.json() as PartLookup
+      let changed = false
+      setLines(ls => ls.map(l => {
+        if (l.key !== key || l.part_number.trim() !== n) return l
+        const next = fillFromLookup(l, r, markupDefault)
+        changed = next.part_id !== l.part_id || next.description !== l.description || next.unit_cost !== l.unit_cost || next.markup_percent !== l.markup_percent
+        return next
+      }))
+      if (changed) { setDirty(true); setNote(null) }
+    } catch {
+      // A lookup that fails leaves the line exactly as typed.
+    }
+  }
+
   // A part chosen from the catalog becomes an ordinary draft line. The COST goes in
   // unit_cost and the markup is the work order's own - exactly what addLine does for a
   // hand-typed part, so the saved row and its arithmetic are identical either way.
@@ -319,6 +355,7 @@ export default function WorkOrderLineItems({
       type: 'part' as WorkOrderLineType,
       description: part.description,
       part_number: part.part_number,
+      part_id: part.part_id ?? null,
       quantity: String(part.quantity),
       // Empty, not '0', when no cost is on record. A zero would bill the job as pure
       // profit on that line; empty makes the tech enter what they paid.
@@ -398,6 +435,9 @@ export default function WorkOrderLineItems({
   }
 
   const blankCount = lines.filter(isBlank).length
+  // Part lines that would save at $0.00 (workstream 3). Included / customer-supplied
+  // lines are LD-only, so on HD every zero part is one nobody priced.
+  const zeroParts = lines.filter(d => d.type === 'part' && !isBlank(d) && draftTotal(d) === 0)
 
   // Resolves to the error, or null when saved. Create Invoice saves pending lines
   // through this before it converts (lib/hd/wo-pending).
@@ -428,6 +468,7 @@ export default function WorkOrderLineItems({
         unit_price:     d.unit_price.trim()     === '' ? null : num(d.unit_price),
         markup_percent: d.markup_percent.trim() === '' ? null : num(d.markup_percent),
         repair_item_id: d.type === 'labor' ? (d.repair_item_id ?? null) : null,
+        part_id:        d.type === 'part' ? (d.part_id ?? null) : null,
         ...(has197 ? { detail: d.detail ?? '' } : {}),
       }))
       const res = await fetch(`/api/hd/work-orders/${workOrderId}/line-items`, {
@@ -561,8 +602,20 @@ export default function WorkOrderLineItems({
           {dirty && (
             <span className="text-xs" style={{ color: 'var(--hd-warn)' }}>Unsaved changes</span>
           )}
+          {zeroParts.length > 0 && (
+            <span data-testid="zero-price-warning" className="text-xs font-semibold" style={{ color: 'var(--hd-warn)' }}>
+              {zeroParts.length === 1 ? '1 part line is' : `${zeroParts.length} part lines are`} $0.00 - enter what it cost
+            </span>
+          )}
           <button
-            type="button" onClick={() => void save()} disabled={saving || !dirty}
+            type="button"
+            onClick={() => {
+              // A $0.00 part goes out free. Warned, not refused: a no-charge part is the
+              // tech's call to make, but never one made by a blank field.
+              if (zeroParts.length && !window.confirm(`${zeroParts.length === 1 ? 'A part line is' : `${zeroParts.length} part lines are`} $0.00. Save anyway?`)) return
+              void save()
+            }}
+            disabled={saving || !dirty}
             className="px-5 py-2 rounded-lg text-xs font-condensed font-bold tracking-wide text-on-accent disabled:opacity-40"
             style={{ background: HD_ORANGE }}
           >
@@ -757,11 +810,17 @@ export default function WorkOrderLineItems({
                       </td>
                       <td className="px-3 py-2">
                         {isPart ? (
-                          <input
-                            className={inputCls} style={inputStyle} disabled={!canEdit}
-                            value={d.part_number} onChange={e => update(d.key, { part_number: e.target.value })}
-                            placeholder="11-9959 or 30-60143-01"
-                          />
+                          <>
+                            <input
+                              className={inputCls} style={inputStyle} disabled={!canEdit}
+                              value={d.part_number} onChange={e => update(d.key, { part_number: e.target.value })}
+                              onBlur={e => { if (canEdit && !d.part_id) void lookupPart(d.key, e.target.value) }}
+                              placeholder="11-9959 or 30-60143-01"
+                            />
+                            {d.stock_note && (
+                              <span data-testid="line-stock-note" className="block mt-0.5 text-[11px]" style={{ color: 'var(--hd-text-faint)' }}>{d.stock_note}</span>
+                            )}
+                          </>
                         ) : (
                           <span style={{ color: 'var(--hd-text-faint)' }}>—</span>
                         )}

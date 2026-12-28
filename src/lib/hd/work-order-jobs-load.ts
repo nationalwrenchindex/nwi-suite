@@ -21,6 +21,11 @@ export interface LinesAndJobs {
   error: { message: string } | null
 }
 
+/** Migration 203 not applied: hd_work_order_line_items has no part_id yet. */
+export function isMissingPartIdColumn(e: { message?: string; code?: string } | null | undefined): boolean {
+  return !!e && /part_id/.test(String(e.message ?? '')) && (e.code === '42703' || e.code === 'PGRST204' || /column|schema cache/i.test(String(e.message ?? '')))
+}
+
 export async function loadLinesAndJobs(supabase: SupabaseClient, workOrderId: string): Promise<LinesAndJobs> {
   let hasJobs = true
   let has197 = true
@@ -32,10 +37,13 @@ export async function loadLinesAndJobs(supabase: SupabaseClient, workOrderId: st
     .then(r => ({ data: r.data as unknown as Array<Record<string, unknown>> | null, error: r.error }))
   // job_id (177), repair_item_id (187) and detail (197) are each dropped from the read
   // when the database does not have them yet; the lines come back exactly as before.
-  let cols = [LINE_SELECT, 'job_id', 'repair_item_id', 'detail']
+  // part_id (203) likewise: the catalog part a line was looked up or picked as.
+  let cols = [LINE_SELECT, 'job_id', 'repair_item_id', 'detail', 'part_id']
   let res = await read(cols.join(', '))
-  for (let tries = 0; res.error && tries < 3; tries++) {
-    if (cols.includes('detail') && isMissing197Column(res.error, 'detail')) {
+  for (let tries = 0; res.error && tries < 4; tries++) {
+    if (cols.includes('part_id') && isMissingPartIdColumn(res.error)) {
+      cols = cols.filter(c => c !== 'part_id')
+    } else if (cols.includes('detail') && isMissing197Column(res.error, 'detail')) {
       has197 = false
       cols = cols.filter(c => c !== 'detail')
     } else if (cols.includes('repair_item_id') && isMissingRepairItemColumn(res.error)) {

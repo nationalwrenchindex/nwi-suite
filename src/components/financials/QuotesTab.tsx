@@ -11,6 +11,7 @@ import { useTaxSettings } from '@/lib/use-tax-settings'
 import type { Quote, QuoteStatus, LineItem, ServiceLine, Adjustment, AdjustmentPreset } from '@/types/financials'
 import LineItemEditor, { LineItemTable } from '@/components/shared/LineItemEditor'
 import {
+  confirmZeroPriced,
   round2, fromLineItems, computeTotals,
   markupOnReopen, markupLabel, editKey, totalLaborHours,
   type EditItem,
@@ -754,7 +755,7 @@ function QuoteDetailModal({
   // A mechanic's quote: one calculator, the same one the work order uses, under the
   // tax this quote recorded - not today's settings.
   const docMoney = isDetailer ? null : documentMoney({
-    items, markupPct, laborRate, taxPct,
+    items, markupPct, laborRate, taxPct, recordLineCost: true,
     taxSettings:    documentTaxSettings((initialQuote as { tax_breakdown?: unknown }).tax_breakdown, taxSettings, taxPct),
     extrasSettings: docExtras.settings,
     extras:         { ...docExtras.input, travelHours, mileageMiles },
@@ -1902,7 +1903,7 @@ function QuoteDetailModal({
 
                   {/* Save Changes */}
                   <button
-                    onClick={handleSave}
+                    onClick={() => { if (isDetailer || confirmZeroPriced(items)) void handleSave() }}
                     disabled={saving || grandTotal < 0}
                     className={`flex items-center gap-2 px-5 py-2.5 text-white font-condensed font-bold text-sm tracking-wide rounded-lg transition-all ${
                       isDirty

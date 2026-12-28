@@ -122,6 +122,21 @@ export interface LineItem {
   detail?:            string | null
   is_included?:       boolean
   customer_supplied?: boolean
+  /**
+   * Workstream 3 (Dec 28). Written on a part row a LD quote or work order editor saves,
+   * absent on every row before it. AN ABSENT KEY IS NULL - "not recorded" - NEVER 0:
+   * a reader that took a missing cost as 0 would book the part as pure profit.
+   *   part_id        the catalog part (parts.id), or null when not looked up
+   *   unit_cost      what the shop paid per unit: the editor's PRE-markup base. On LD
+   *                  lines unit_cost IS cost (CLAUDE.md column trap: HD quote lines are
+   *                  the other way round). Null when the base was 0 / unpriced.
+   *   markup_percent the document markup the row was priced under
+   * Nothing prices from these: unit_price and total are what bill. The customer copy
+   * strips unit_cost and markup_percent (lib/customer-copy).
+   */
+  part_id?:        string | null
+  unit_cost?:      number | null
+  markup_percent?: number | null
 }
 
 // Detailer quote model (replaces line_items + labor_rate for detailers)

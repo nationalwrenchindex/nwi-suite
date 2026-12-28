@@ -101,6 +101,8 @@ export interface EditItem {
   /** The manufacturer's part number. Empty string when the tech has not typed one. */
   part_number: string
   kind?:              LineKind
+  /** The catalog part (workstream 3). Cleared when the part number changes. */
+  part_id?:           string | null
   /** Spec 2.5: what the work involves. Printed indented under the description. */
   detail?:            string
   /** Prints "included" in the rate column. Charges nothing. */
@@ -120,6 +122,21 @@ export interface EditItem {
 }
 
 export type LineKind = 'part' | 'labor'
+
+/**
+ * Part rows that would save at $0.00 (workstream 3). Included and customer-supplied rows
+ * charge nothing on purpose and are not counted; any other zero part goes out free.
+ */
+export function zeroPricedParts(items: EditItem[]): number {
+  return items.filter(li => li.kind !== 'labor' && !li.included && !li.customer_supplied && !(Number(li.unit_price) > 0)).length
+}
+
+/** Asked on save when a part is at $0.00. Warned, not refused: no-charge is the tech's call. */
+export function confirmZeroPriced(items: EditItem[]): boolean {
+  const n = zeroPricedParts(items)
+  if (!n || typeof window === 'undefined') return true
+  return window.confirm(`${n === 1 ? 'A part line is' : `${n} part lines are`} $0.00. Save anyway?`)
+}
 
 export function isLaborEdit(li: EditItem): boolean {
   return li.kind === 'labor'
@@ -160,6 +177,9 @@ export interface LineTotals {
 export interface LineInputs {
   items:      EditItem[]
   markupPct:  number
+  /** Record part_id / unit_cost / markup_percent on edited part rows (workstream 3).
+   *  Only where the editor's base price is the shop's cost: LD quotes and work orders. */
+  recordLineCost?: boolean
   laborHours: number
   laborRate:  number
   taxPct:     number
@@ -197,6 +217,7 @@ export function fromLineItems(
         description: li.description,
         quantity:    li.quantity,
         part_number: li.part_number ?? '',
+        ...(!labor && li.part_id ? { part_id: li.part_id } : {}),
         unit_price:  !labor && markupPct > 0
           ? round2(li.unit_price / (1 + markupPct / 100))
           : li.unit_price,
@@ -213,10 +234,20 @@ export function fromLineItems(
     })
 }
 
-/** One part row as stored: post-markup unit price, and the spec 2.5 fields when set. */
-function partRow(li: EditItem, markup: number): LineItem {
+/** One part row as stored: post-markup unit price, and the spec 2.5 fields when set.
+ *  With recordCost (the LD quote and work order editors, whose base IS the cost) the row
+ *  also records part_id, unit_cost and markup_percent - informational, nothing prices
+ *  from them. Without it (the LD invoice editor, whose price is the SELL price) they are
+ *  left absent, which every reader takes as not recorded. */
+function partRow(li: EditItem, markup: number, recordCost = false): LineItem {
   const free = chargesNothing(li)
+  const base = Number(li.unit_price)
   return {
+    ...(recordCost ? {
+      part_id:        li.part_id ?? null,
+      unit_cost:      Number.isFinite(base) && base > 0 ? round2(base) : null,
+      markup_percent: round2(markup * 100),
+    } : {}),
     description: li.description,
     quantity:    li.quantity,
     unit_price:  free ? 0 : round2(li.unit_price * (1 + markup)),
@@ -259,14 +290,14 @@ function specFields(li: EditItem): Partial<LineItem> {
  *  Labour is appended only when there are hours, so a parts-only job does not carry a
  *  $0 Labor line into the customer's document. */
 export function toLineItems({
-  items, markupPct, laborHours, laborRate,
+  items, markupPct, laborHours, laborRate, recordLineCost,
 }: Omit<LineInputs, 'taxPct'>): LineItem[] {
   const markup = markupPct / 100
   return [
     ...items.map(li =>
       isUntouched(li, markupPct) ? li._stored!
         : isLaborEdit(li) ? laborRow(li)
-        : partRow(li, markup)),
+        : partRow(li, markup, !!recordLineCost)),
     ...(laborHours > 0 ? [{
       description: 'Labor',
       quantity:    laborHours,

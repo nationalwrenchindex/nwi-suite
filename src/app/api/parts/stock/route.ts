@@ -103,10 +103,23 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  // The part's own markup (203). Not in the inventory_position view, so read beside it
+  // rather than change a view; a database without 203 shows none.
+  const markups = new Map<string, number | null>()
+  {
+    const ids = (pos.data ?? []).map(r => String(r.inventory_id))
+    for (let i = 0; i < ids.length; i += 200) {
+      const { data, error } = await supabase.from('inventory').select('id, markup_percent').eq('user_id', userId).in('id', ids.slice(i, i + 200))
+      if (error) break
+      for (const m of data ?? []) markups.set(String(m.id), m.markup_percent == null ? null : Number(m.markup_percent))
+    }
+  }
+
   return NextResponse.json({
     stock: (pos.data ?? [])
       .map(r => ({
         ...r,
+        markup_percent: markups.get(String(r.inventory_id)) ?? null,
         ...(parts.get(String(r.part_id)) ?? { part_number: '?', description: null, part_type: '', manufacturer: '' }),
         held_by: holds.get(`${r.part_id}:${r.location_id}`) ?? [],
       }))
@@ -239,6 +252,11 @@ export async function POST(request: NextRequest) {
       const s = money(body.sell_price)
       if (Number.isNaN(s)) return NextResponse.json({ error: 'Sell price must be a number, zero or more.' }, { status: 422 })
       patch.sell_price = s
+    }
+    if ('markup_percent' in body) {
+      const s = money(body.markup_percent)
+      if (Number.isNaN(s)) return NextResponse.json({ error: 'Markup must be a percent, zero or more.' }, { status: 422 })
+      patch.markup_percent = s
     }
     if (!Object.keys(patch).length) return NextResponse.json({ error: 'Nothing to change.' }, { status: 422 })
 
