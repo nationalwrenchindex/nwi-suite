@@ -25,12 +25,12 @@ export default function InvoicePaymentsBlock({ summary, ink = '#1A1A1A', muted =
     <div data-testid="invoice-payments" className="mt-1">
       <div className="flex justify-between py-2 text-sm" style={{ color: ink, borderBottom: `1px solid ${rule}` }}>
         <span>Payments received</span>
-        <span data-testid="invoice-payments-received">-{usd(summary.received)}</span>
+        <span data-testid="invoice-payments-received">{summary.received > 0 ? `-${usd(summary.received)}` : usd(0)}</span>
       </div>
       {shown.map(l => (
         <div key={l.id} data-testid="invoice-payment-line" className="flex justify-between py-1 pl-3 text-xs" style={{ color: muted }}>
-          <span>{l.paid_at}{l.method ? ` · ${l.method}` : ''}{l.reference ? ` · ${l.reference}` : ''}</span>
-          <span>-{usd(Number(l.amount))}</span>
+          <span>{`${l.paid_at}${l.method ? ` · ${l.method}` : ''}${l.reference ? ` · ${l.reference}` : ''}`}</span>
+          <span>{`-${usd(Number(l.amount))}`}</span>
         </div>
       ))}
       <div className="flex justify-between items-center py-3" style={{ borderTop: `2px solid ${ink}`, marginTop: 4 }}>
