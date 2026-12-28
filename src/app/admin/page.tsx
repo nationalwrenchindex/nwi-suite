@@ -256,6 +256,13 @@ export default async function AdminPage() {
 
   const nonFounderProfiles = profiles.filter(p => p.id !== FOUNDER_ID)
 
+  // AI AGENT FLAG (migration 203). Read fresh, never through the cached admin data, so a
+  // switch shows what the database says now. Unreadable (203 missing): no switches.
+  const aiFlags = await (async () => {
+    const { data, error } = await createServiceClient().from('profiles').select('id, ai_agent_enabled').eq('ai_agent_enabled', true)
+    return error ? null : new Set((data ?? []).map(r => String(r.id)))
+  })()
+
   const activePaying = subscriptions.filter(
     s => s.status === 'active' && s.stripe_subscription_id,
   ).length
@@ -395,6 +402,7 @@ export default async function AdminPage() {
                   <th className={th}>MRR</th>
                   <th className={th}>Days</th>
                   <th className={th}>WO</th>
+                  <th className={th}>AI</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-dark-border/50">
@@ -440,12 +448,17 @@ export default async function AdminPage() {
                       <td className={td}>
                         <WorkOrdersToggle userId={p.id} enabled={p.work_orders_enabled ?? false} />
                       </td>
+                      <td className={td}>
+                        {aiFlags
+                          ? <WorkOrdersToggle userId={p.id} enabled={aiFlags.has(p.id)} endpoint="/api/admin/ai-agent-flag" what="AI agent" />
+                          : <span className="text-white/25">—</span>}
+                      </td>
                     </tr>
                   )
                 })}
                 {nonFounderProfiles.length === 0 && (
                   <tr>
-                    <td colSpan={10} className="px-4 py-8 text-center text-white/30 text-sm">
+                    <td colSpan={11} className="px-4 py-8 text-center text-white/30 text-sm">
                       No signups yet
                     </td>
                   </tr>
@@ -525,6 +538,17 @@ export default async function AdminPage() {
             </div>
           </section>
         )}
+
+        <section className="mb-10" data-testid="ai-agent-list">
+          <h2 className="font-condensed font-bold text-xl text-white tracking-wide mb-1">AI AGENT</h2>
+          <p className="text-white/40 text-sm">
+            {aiFlags === null
+              ? 'The AI agent flag is not readable - migration 203 is not applied.'
+              : aiFlags.size === 0
+                ? 'On for nobody. Nothing acts on this flag yet; the switch in the AI column is for a later build.'
+                : `On for: ${profiles.filter(p => aiFlags.has(p.id)).map(p => p.email ?? p.id).join(', ') || [...aiFlags].join(', ')}`}
+          </p>
+        </section>
 
         {unverifiedKnown && unverified.filter(p => p.id !== FOUNDER_ID).length > 0 && (
           <section className="mb-10">
