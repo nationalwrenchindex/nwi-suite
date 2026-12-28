@@ -52,10 +52,13 @@ export default function AddressAutofill({
   value,
   onChange,
   label = 'Type the whole address',
+  dark = false,
 }: {
   value: AddressValue
   onChange: (next: AddressValue) => void
   label?: string
+  /** The LD forms' dark theme (nwi-input / nwi-label). HD keeps its light look. */
+  dark?: boolean
 }) {
   const [raw, setRaw]   = useState('')
   const [hint, setHint] = useState<ParsedAddress | null>(null)
@@ -94,11 +97,13 @@ export default function AddressAutofill({
 
   return (
     <div className="flex flex-col gap-1">
-      <label className="text-xs font-semibold uppercase tracking-wide" style={{ color: MUTED }}>
+      <label className={dark ? 'nwi-label !mb-0' : 'text-xs font-semibold uppercase tracking-wide'} style={dark ? undefined : { color: MUTED }}>
         {label}
       </label>
       <input
-        style={inp}
+        data-testid="address-autofill"
+        className={dark ? 'nwi-input' : undefined}
+        style={dark ? undefined : inp}
         value={raw}
         onChange={e => setRaw(e.target.value)}
         onBlur={e => apply(e.target.value)}
@@ -108,7 +113,7 @@ export default function AddressAutofill({
       />
 
       {hint ? (
-        <div className="text-xs mt-0.5" style={{ color: MUTED }}>
+        <div className={dark ? 'text-xs mt-0.5 text-white/50' : 'text-xs mt-0.5'} style={dark ? undefined : { color: MUTED }}>
           {missing.length === 3 && !hint.address_line2 ? (
             <span style={{ color: 'var(--paper-accent)' }}>
               Couldn&apos;t read this one — the whole line went into Address Line 1. Split it by hand below.
@@ -125,7 +130,7 @@ export default function AddressAutofill({
           )}
         </div>
       ) : (
-        <p className="text-xs mt-0.5" style={{ color: MUTED }}>
+        <p className={dark ? 'text-xs mt-0.5 text-white/50' : 'text-xs mt-0.5'} style={dark ? undefined : { color: MUTED }}>
           Paste or type the full address — it fills the fields below. Check them before saving.
         </p>
       )}
