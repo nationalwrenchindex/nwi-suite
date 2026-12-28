@@ -10,9 +10,14 @@ import { useRouter } from 'next/navigation'
 export default function WorkOrdersToggle({
   userId,
   enabled: initial,
+  endpoint = '/api/admin/work-orders-flag',
+  what = 'Work orders',
 }: {
   userId:  string
   enabled: boolean
+  /** The founder-only flag route. Default: work orders. Also the AI agent (Dec 28). */
+  endpoint?: string
+  what?: string
 }) {
   const [enabled, setEnabled] = useState(initial)
   const [pending, startTransition] = useTransition()
@@ -24,7 +29,7 @@ export default function WorkOrdersToggle({
     setEnabled(next)          // optimistic
     setBusy(true)
     try {
-      const res = await fetch('/api/admin/work-orders-flag', {
+      const res = await fetch(endpoint, {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
         body:    JSON.stringify({ user_id: userId, enabled: next }),
@@ -46,7 +51,8 @@ export default function WorkOrdersToggle({
       onClick={toggle}
       disabled={busy || pending}
       aria-pressed={enabled}
-      title={enabled ? 'Work orders ON — click to disable' : 'Work orders OFF — click to enable'}
+      title={enabled ? `${what} ON — click to disable` : `${what} OFF — click to enable`}
+      data-testid={`flag-${what.toLowerCase().replace(/\s+/g, '-')}`}
       className={`relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 transition-colors duration-150 focus:outline-none disabled:opacity-40 ${
         enabled ? 'border-orange bg-orange' : 'border-white/20 bg-white/10'
       }`}
