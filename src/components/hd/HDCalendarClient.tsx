@@ -702,7 +702,7 @@ export default function HDCalendarClient() {
                 </label>
                 <label className="flex flex-col gap-1">
                   <span className="text-xs uppercase tracking-widest" style={{ color: 'var(--hd-text-faint)' }}>Est. Hours</span>
-                  <input type="number" min={0} step={0.5} value={bookingForm.estimated_duration_hours} onChange={e => setBookingForm(f => ({ ...f, estimated_duration_hours: e.target.value }))} className="px-3 py-2.5 rounded-lg text-sm text-white" style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)' }} />
+                  <input type="number" min={0} step={0.1} inputMode="decimal" value={bookingForm.estimated_duration_hours} onChange={e => setBookingForm(f => ({ ...f, estimated_duration_hours: e.target.value }))} className="px-3 py-2.5 rounded-lg text-sm text-white" style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)' }} />
                 </label>
               </div>
 

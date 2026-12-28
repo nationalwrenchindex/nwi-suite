@@ -75,9 +75,41 @@ export async function GET(request: NextRequest) {
     })
   }
 
+  // WHICH WORK ORDER HOLDS IT. inventory_position sums open allocations (released_at
+  // null) per part and location; the same rows, read here, name the work orders
+  // behind that sum so "On jobs: 2" says where the two went.
+  const holds = new Map<string, Array<{ kind: string; id: string; number: string | null; quantity: number }>>()
+  const { data: allocs } = await supabase.from('stock_allocation')
+    .select('part_id, location_id, work_order_kind, work_order_id, quantity')
+    .eq('user_id', userId).is('released_at', null)
+  if (allocs?.length) {
+    const ldIds = [...new Set(allocs.filter(a => a.work_order_kind === 'ld').map(a => String(a.work_order_id)))]
+    const hdIds = [...new Set(allocs.filter(a => a.work_order_kind === 'hd').map(a => String(a.work_order_id)))]
+    const numbers = new Map<string, string | null>()
+    for (const [table, list] of [['work_orders', ldIds], ['hd_work_orders', hdIds]] as const) {
+      for (let i = 0; i < list.length; i += 100) {
+        const { data } = await supabase.from(table).select('id, work_order_number').eq('user_id', userId).in('id', list.slice(i, i + 100))
+        for (const w of data ?? []) numbers.set(`${table === 'work_orders' ? 'ld' : 'hd'}:${w.id}`, (w.work_order_number as string | null) ?? null)
+      }
+    }
+    for (const a of allocs) {
+      const key = `${a.part_id}:${a.location_id}`
+      const list = holds.get(key) ?? []
+      const wk = `${a.work_order_kind}:${a.work_order_id}`
+      const same = list.find(h => `${h.kind}:${h.id}` === wk)
+      if (same) same.quantity += Number(a.quantity)
+      else list.push({ kind: String(a.work_order_kind), id: String(a.work_order_id), number: numbers.get(wk) ?? null, quantity: Number(a.quantity) })
+      holds.set(key, list)
+    }
+  }
+
   return NextResponse.json({
     stock: (pos.data ?? [])
-      .map(r => ({ ...r, ...(parts.get(String(r.part_id)) ?? { part_number: '?', description: null, part_type: '', manufacturer: '' }) }))
+      .map(r => ({
+        ...r,
+        ...(parts.get(String(r.part_id)) ?? { part_number: '?', description: null, part_type: '', manufacturer: '' }),
+        held_by: holds.get(`${r.part_id}:${r.location_id}`) ?? [],
+      }))
       .sort((a, b) => String(a.part_number).localeCompare(String(b.part_number)) || String(a.location_name).localeCompare(String(b.location_name))),
     locations: locs.data ?? [],
     movements: (moves.data ?? []).map(m => ({
