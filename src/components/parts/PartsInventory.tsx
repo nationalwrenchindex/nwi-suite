@@ -20,6 +20,8 @@ interface StockRow {
   last_cost: number | null; sell_price: number | null; allocated: number; available: number
   below_minimum: boolean; negative: boolean
   part_number: string; description: string | null; part_type: string; manufacturer: string
+  /** The open work orders behind `allocated` (stock_allocation, released_at null). */
+  held_by?: Array<{ kind: string; id: string; number: string | null; quantity: number }>
 }
 interface Location { id: string; name: string; kind: string; is_default: boolean; active: boolean }
 interface Movement {
@@ -143,11 +145,28 @@ export default function PartsInventory({ scope }: { scope: 'all' | 'reefer' }) {
                   <td className="px-3 py-2">{r.bin ?? '--'}</td>
                   <td className="px-3 py-2 font-semibold">
                     {r.on_hand}
-                    {r.negative && <span className="block text-xs" style={{ color: 'var(--hd-negative)' }}>count is wrong - use Count to correct it</span>}
+                    {/* Below zero is allowed by the ledger (152) and usually means parts
+                        went out on invoices that were never received - not a miscount. */}
+                    {r.negative && <span data-testid="stock-below-zero" className="block text-xs" style={{ color: 'var(--hd-negative)' }}>more used than received - receive the parts, or Count if the shelf differs</span>}
                   </td>
-                  <td className="px-3 py-2">{r.allocated}</td>
+                  <td className="px-3 py-2">
+                    {r.allocated}
+                    {(r.held_by ?? []).map(h => (
+                      <span key={`${h.kind}:${h.id}`} data-testid="stock-held-by" className="block text-xs" style={{ color: 'var(--hd-text-muted)' }}>
+                        {h.quantity} on {h.number ?? 'a work order'}
+                      </span>
+                    ))}
+                  </td>
                   <td className="px-3 py-2">
                     {shownAvailable(r.available)}
+                    {/* Available = on hand - allocated (ledger.ts). Negative is allowed and
+                        means open jobs hold more than the shelf has: the count is not
+                        wrong, the shop has committed parts it does not have yet. */}
+                    {r.available < 0 && r.on_hand >= 0 && (
+                      <span data-testid="stock-overcommitted" className="block text-xs" style={{ color: 'var(--hd-warn)' }}>
+                        {-r.available} short - open jobs hold more than is on the shelf
+                      </span>
+                    )}
                     {r.below_minimum && <span className="block text-xs" style={{ color: 'var(--hd-warn)' }}>at or below minimum</span>}
                   </td>
                   <td className="px-3 py-2">{r.min_qty ?? 'not set'}</td>

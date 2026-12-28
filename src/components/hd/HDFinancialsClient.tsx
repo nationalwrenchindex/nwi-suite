@@ -4,6 +4,8 @@ import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import ByEquipmentTab from './ByEquipmentTab'
 import { textTone, tint } from '@/lib/hd/text-tone'
+import { formatDateOnly, localTodayISO } from '@/lib/date-only'
+import { outstandingFromTotals } from '@/lib/hd/outstanding'
 
 const HD_ORANGE = '#E85D24'
 const HD_BLUE   = '#1A6BAF'
@@ -99,6 +101,7 @@ interface HDExpense {
   id:           string
   category:     string
   description:  string
+  vendor?:      string | null
   amount:       number
   expense_date: string
   notes:        string | null
@@ -122,7 +125,8 @@ const EXPENSE_CATEGORIES = [
 // ─── Helpers ───────────────────────────────────────────────────────────────────
 
 function fmt(n: number) { return `$${n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}` }
-function fmtDate(iso: string) { return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) }
+// Bare DATE columns print the stored day (lib/date-only); timestamps unchanged.
+function fmtDate(iso: string) { return formatDateOnly(iso) }
 
 function StatCard({ label, value, sub, color = 'white' }: { label: string; value: string; sub?: string; color?: string }) {
   const textColor = color === 'orange' ? HD_ORANGE : color === 'blue' ? '#60A5FA' : color === 'green' ? '#22C55E' : color === 'red' ? '#EF4444' : '#ffffff'
@@ -475,7 +479,10 @@ function InvoicesTab() {
 
   // No totals means the server-side sum failed. Show a dash: a figure derived from the
   // page here would be wrong by exactly the margin this whole change exists to remove.
-  const totalUnpaid = totals ? Number(totals.unpaid ?? 0) : null
+  // Outstanding is everything a customer still owes: the server buckets by exact
+  // status, and an invoice that has been SENT lands in `sent` - counted by neither
+  // card before, so a shop with $4,532 owed saw $0. unpaid + sent + overdue.
+  const totalUnpaid = outstandingFromTotals(totals)
   const totalPaid   = totals ? Number(totals.paid   ?? 0) : null
 
   return (
@@ -643,18 +650,20 @@ function QuotesTab() {
 
 // ─── Expenses tab ──────────────────────────────────────────────────────────────
 
+const localToday = () => localTodayISO()
+function fmtCents(n: number) { return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` }
+
+type ExpenseForm = { category: string; description: string; vendor: string; amount: string; expense_date: string; notes: string }
+const blankExpense = (): ExpenseForm => ({ category: EXPENSE_CATEGORIES[0], description: '', vendor: '', amount: '', expense_date: localToday(), notes: '' })
+
 function ExpensesTab() {
   const [expenses, setExpenses] = useState<HDExpense[]>([])
   const [loading,  setLoading]  = useState(true)
   const [adding,   setAdding]   = useState(false)
+  const [editId,   setEditId]   = useState<string | null>(null)
   const [saving,   setSaving]   = useState(false)
-  const [form, setForm] = useState({
-    category: EXPENSE_CATEGORIES[0],
-    description: '',
-    amount: '',
-    expense_date: new Date().toISOString().slice(0, 10),
-    notes: '',
-  })
+  const [saveErr,  setSaveErr]  = useState<string | null>(null)
+  const [form, setForm] = useState<ExpenseForm>(blankExpense)
 
   useEffect(() => {
     fetch('/api/hd/expenses')
@@ -663,21 +672,29 @@ function ExpensesTab() {
       .finally(() => setLoading(false))
   }, [])
 
-  async function handleAdd() {
+  function startEdit(exp: HDExpense) {
+    setForm({
+      category: exp.category, description: exp.description, vendor: exp.vendor ?? '',
+      amount: Number(exp.amount).toFixed(2), expense_date: exp.expense_date.slice(0, 10), notes: exp.notes ?? '',
+    })
+    setEditId(exp.id); setAdding(true); setSaveErr(null)
+  }
+  function closeForm() { setAdding(false); setEditId(null); setForm(blankExpense()); setSaveErr(null) }
+
+  async function handleSave() {
     if (!form.description || !form.amount) return
-    setSaving(true)
+    setSaving(true); setSaveErr(null)
     try {
       const res = await fetch('/api/hd/expenses', {
-        method:  'POST',
+        method:  editId ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify(form),
+        body:    JSON.stringify(editId ? { ...form, id: editId } : form),
       })
-      if (res.ok) {
-        const { expense } = await res.json()
-        setExpenses(prev => [expense, ...prev])
-        setForm({ category: EXPENSE_CATEGORIES[0], description: '', amount: '', expense_date: new Date().toISOString().slice(0, 10), notes: '' })
-        setAdding(false)
-      }
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) { setSaveErr(json.error ?? 'That did not save.'); return }
+      const { expense } = json as { expense: HDExpense }
+      setExpenses(prev => editId ? prev.map(e => (e.id === editId ? expense : e)) : [expense, ...prev])
+      closeForm()
     } finally {
       setSaving(false)
     }
@@ -689,6 +706,7 @@ function ExpensesTab() {
   }
 
   const total = expenses.reduce((s, e) => s + Number(e.amount), 0)
+  const inputStyle = { background: 'var(--hd-inner)', border: '1px solid var(--hd-border)' }
 
   if (loading) return <div className="h-40 animate-pulse rounded-xl" style={{ background: 'var(--hd-card)' }} />
 
@@ -700,11 +718,11 @@ function ExpensesTab() {
             {expenses.length} Expense{expenses.length !== 1 ? 's' : ''}
           </p>
           {expenses.length > 0 && (
-            <p className="text-sm font-semibold mt-0.5" style={{ color: 'var(--hd-negative)' }}>Total: {fmt(total)}</p>
+            <p className="text-sm font-semibold mt-0.5" style={{ color: 'var(--hd-negative)' }}>Total: {fmtCents(total)}</p>
           )}
         </div>
         <button
-          onClick={() => setAdding(a => !a)}
+          onClick={() => (adding ? closeForm() : setAdding(true))}
           className="text-xs px-3 py-1.5 rounded-lg font-semibold text-on-accent"
           style={{ background: HD_ORANGE }}
         >
@@ -712,10 +730,10 @@ function ExpensesTab() {
         </button>
       </div>
 
-      {/* Add form */}
+      {/* Add / edit form */}
       {adding && (
-        <div className="rounded-xl p-5 space-y-3" style={{ background: 'var(--hd-card)', border: `1px solid ${tint(HD_ORANGE, 25)}` }}>
-          <p className="font-condensed font-bold text-white tracking-wide">LOG EXPENSE</p>
+        <div data-testid="expense-form" className="rounded-xl p-5 space-y-3" style={{ background: 'var(--hd-card)', border: `1px solid ${tint(HD_ORANGE, 25)}` }}>
+          <p className="font-condensed font-bold text-white tracking-wide">{editId ? 'EDIT EXPENSE' : 'LOG EXPENSE'}</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="text-xs mb-1 block" style={{ color: 'var(--hd-text-faint)' }}>Category</label>
@@ -723,9 +741,10 @@ function ExpensesTab() {
                 value={form.category}
                 onChange={e => setForm(f => ({ ...f, category: e.target.value }))}
                 className="w-full px-3 py-2 rounded-lg text-sm text-white"
-                style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)' }}
+                style={inputStyle}
               >
-                {EXPENSE_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                {/* An edited expense keeps a category no longer on the list. */}
+                {[...(EXPENSE_CATEGORIES.includes(form.category) ? [] : [form.category]), ...EXPENSE_CATEGORIES].map(c => <option key={c} value={c}>{c}</option>)}
               </select>
             </div>
             <div>
@@ -735,7 +754,7 @@ function ExpensesTab() {
                 value={form.expense_date}
                 onChange={e => setForm(f => ({ ...f, expense_date: e.target.value }))}
                 className="w-full px-3 py-2 rounded-lg text-sm text-white"
-                style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)' }}
+                style={inputStyle}
               />
             </div>
             <div>
@@ -746,7 +765,19 @@ function ExpensesTab() {
                 onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
                 placeholder="e.g. Oil filters"
                 className="w-full px-3 py-2 rounded-lg text-sm text-white placeholder-white/20"
-                style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)' }}
+                style={inputStyle}
+              />
+            </div>
+            <div>
+              <label className="text-xs mb-1 block" style={{ color: 'var(--hd-text-faint)' }}>Vendor</label>
+              <input
+                type="text"
+                name="vendor"
+                value={form.vendor}
+                onChange={e => setForm(f => ({ ...f, vendor: e.target.value }))}
+                placeholder="Who you paid"
+                className="w-full px-3 py-2 rounded-lg text-sm text-white placeholder-white/20"
+                style={inputStyle}
               />
             </div>
             <div>
@@ -755,11 +786,12 @@ function ExpensesTab() {
                 type="number"
                 step="0.01"
                 min="0"
+                inputMode="decimal"
                 value={form.amount}
                 onChange={e => setForm(f => ({ ...f, amount: e.target.value }))}
                 placeholder="0.00"
                 className="w-full px-3 py-2 rounded-lg text-sm text-white placeholder-white/20"
-                style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)' }}
+                style={inputStyle}
               />
             </div>
           </div>
@@ -771,16 +803,17 @@ function ExpensesTab() {
               onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
               placeholder="Optional notes"
               className="w-full px-3 py-2 rounded-lg text-sm text-white placeholder-white/20"
-              style={{ background: 'var(--hd-inner)', border: '1px solid var(--hd-border)' }}
+              style={inputStyle}
             />
           </div>
+          {saveErr && <p className="text-sm" style={{ color: 'var(--hd-negative)' }}>{saveErr}</p>}
           <button
-            onClick={handleAdd}
+            onClick={handleSave}
             disabled={saving || !form.description || !form.amount}
             className="w-full py-3 rounded-xl font-bold text-on-accent text-sm transition-opacity"
             style={{ background: HD_ORANGE, opacity: saving || !form.description || !form.amount ? 0.5 : 1 }}
           >
-            {saving ? 'Saving…' : 'Save Expense'}
+            {saving ? 'Saving…' : editId ? 'Save Changes' : 'Save Expense'}
           </button>
         </div>
       )}
@@ -794,7 +827,7 @@ function ExpensesTab() {
         <div className="rounded-xl overflow-hidden" style={{ background: 'var(--hd-card)', border: '1px solid var(--hd-border)' }}>
           <div className="divide-y" style={{ borderColor: 'var(--hd-border)' }}>
             {expenses.map(exp => (
-              <div key={exp.id} className="flex items-center justify-between px-5 py-3.5">
+              <div key={exp.id} data-testid="expense-row" className="flex items-center justify-between px-5 py-3.5">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <p className="text-sm text-white font-medium">{exp.description}</p>
@@ -805,10 +838,21 @@ function ExpensesTab() {
                       {exp.category}
                     </span>
                   </div>
-                  <p className="text-xs mt-0.5" style={{ color: 'var(--hd-text-faint)' }}>{fmtDate(exp.expense_date)}</p>
+                  <p className="text-xs mt-0.5" style={{ color: 'var(--hd-text-faint)' }}>
+                    <span data-testid="expense-date">{fmtDate(exp.expense_date)}</span>
+                    {exp.vendor && <span data-testid="expense-vendor"> · {exp.vendor}</span>}
+                  </p>
+                  {exp.notes && <p data-testid="expense-notes" className="text-xs mt-0.5" style={{ color: 'var(--hd-text-muted)' }}>{exp.notes}</p>}
                 </div>
                 <div className="flex items-center gap-4 flex-shrink-0 ml-4">
-                  <p className="text-sm font-semibold" style={{ color: 'var(--hd-negative)' }}>-{fmt(Number(exp.amount))}</p>
+                  <p data-testid="expense-amount" className="text-sm font-semibold" style={{ color: 'var(--hd-negative)' }}>-{fmtCents(Number(exp.amount))}</p>
+                  <button
+                    onClick={() => startEdit(exp)}
+                    className="text-xs underline"
+                    style={{ color: 'var(--hd-text-muted)' }}
+                  >
+                    Edit
+                  </button>
                   <button
                     onClick={() => handleDelete(exp.id)}
                     className="text-xs"

@@ -10,6 +10,7 @@ import {
 import { getEquipmentCategories } from '@/lib/hd/equipment-categories'
 import FleetUnitList from './FleetUnitList'
 import MoveUnitControl from './MoveUnitControl'
+import TruckFields from './TruckFields'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { tint } from '@/lib/hd/text-tone'
 import { onReeferSurface } from '@/lib/reefer-surface'
@@ -221,6 +222,24 @@ export default async function FleetUnitsPage({
       last_pm_date:      lastPmDate,
       last_pm_hours:     lastPmHours,
       next_pm_due_hours: nextPmDue,
+    } as Record<string, unknown>
+
+    // Truck fields (TruckFields.tsx) are in the form only for a Truck category. Absent,
+    // these columns are not written at all - a reefer save never touches them.
+    if (formData.get('truck_fields') === '1') {
+      const odoRaw = (formData.get('current_odometer') as string ?? '').trim()
+      const odo = odoRaw === '' ? null : Number(odoRaw)
+      const odometer = odo != null && Number.isFinite(odo) && odo >= 0 ? odo : null
+      record.vin = (formData.get('unit_vin') as string ?? '').replace(/\s+/g, '').toUpperCase() || null
+      record.next_service_due = (formData.get('next_service_due') as string ?? '').trim() || null
+      record.current_odometer = odometer
+      // The reading's date moves only when the reading does (132 keeps the pair).
+      let prevOdo: number | null = null
+      if (unitId) {
+        const { data: prev } = await supabase.from('hd_units').select('current_odometer').eq('id', unitId).eq('user_id', user.id).maybeSingle()
+        prevOdo = prev?.current_odometer == null ? null : Number(prev.current_odometer)
+      }
+      if (odometer != null && odometer !== prevOdo) record.current_odometer_at = new Date().toISOString().slice(0, 10)
     }
 
     let error
@@ -445,6 +464,15 @@ export default async function FleetUnitsPage({
               <input name="total_hours" type="number" defaultValue={ev('total_hours')} placeholder="e.g. 4500" min="0" className="w-full px-3 py-2.5 rounded-lg text-base sm:text-sm text-white placeholder-white/20" style={inputStyle} />
             </div>
           </div>
+
+          <TruckFields
+            categories={formCategories.map(c => ({ id: c.id, name: c.name }))}
+            initialCategoryId={editCategoryId}
+            odometer={ev('current_odometer')}
+            vin={ev('vin')}
+            nextServiceDue={ev('next_service_due').slice(0, 10)}
+            inputStyle={inputStyle}
+          />
 
           {/* Reefer: the setpoint, and the tractor the unit rides on (migration 170). */}
           {reeferSurface && (

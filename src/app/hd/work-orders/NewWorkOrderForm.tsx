@@ -245,7 +245,7 @@ export default function NewWorkOrderForm({ units, fleetAccounts, presetAccountId
 
         <div>
           <label className={lblCls} style={{ color: 'var(--hd-text-faint)' }}>Estimated Hours</label>
-          <input type="number" min="0" step="0.5" value={estHours} onChange={e => setEstHours(e.target.value)} className={inputCls} style={inputStyle} />
+          <input type="number" min="0" step="0.1" inputMode="decimal" value={estHours} onChange={e => setEstHours(e.target.value)} className={inputCls} style={inputStyle} />
         </div>
 
         <div>

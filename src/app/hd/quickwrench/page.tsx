@@ -20,6 +20,7 @@ import { estimateLabel, parseDiagnosisLabor, tenthsMidpoint, type LaborEstimate 
 import { typedJobLine, typedJobSnapshot, TYPED_JOB_MAX, type HdEquipment } from '@/lib/hd/typed-job'
 import { parseAnalysis, safetyBlocksFor, stripLaborLines, type SafetyBlock } from '@/lib/hd/qw-analysis'
 import { FMI_CODES, FMI_MIN, FMI_MAX } from '@/lib/hd/fmi-codes'
+import ThreadReferencePanel from '@/components/hd/ThreadReferencePanel'
 
 // Best-effort parse of the Parts Manager result text into structured parts for
 // delivery. Each meaningful line → { name, oem } with any part-number token pulled out.
@@ -134,7 +135,7 @@ const ENGINE_MODELS: Record<string, string[]> = {
 type Manufacturer     = 'Thermo King' | 'Carrier Transicold'
 type UnitType         = 'truck' | 'trailer'
 type EngineBrand      = 'Cummins' | 'Detroit Diesel' | 'Mercedes-Benz' | 'PACCAR' | 'Volvo' | 'Mack' | 'International' | 'Caterpillar'
-type ActiveTab        = 'reefer' | 'truck' | 'electrical' | 'procedures' | 'parts' | 'trailer' | 'abs'
+type ActiveTab        = 'reefer' | 'truck' | 'electrical' | 'procedures' | 'parts' | 'trailer' | 'threads' | 'abs'
 // On /reefer (Reefer Standalone) only these tabs exist. Truck Engine, Electrical Systems
 // (a heavy-duty vehicle electrical tutor), Trailer Systems and Trailer ABS are HD only,
 // and their APIs refuse a reefer account anyway.
@@ -1453,7 +1454,7 @@ function VisualReference({ buttons }: { buttons: VisualButton[] }) {
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
-const ALL_TABS: readonly ActiveTab[] = ['reefer', 'truck', 'electrical', 'procedures', 'parts', 'trailer', 'abs']
+const ALL_TABS: readonly ActiveTab[] = ['reefer', 'truck', 'electrical', 'procedures', 'parts', 'trailer', 'threads', 'abs']
 
 export default function HDQuickWrenchPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
 
@@ -2670,6 +2671,7 @@ export default function HDQuickWrenchPage({ searchParams }: { searchParams?: Pro
             { key: 'procedures',  label: 'Procedures'         },
             { key: 'parts',       label: 'Parts Ref'          },
             { key: 'trailer',     label: 'Trailer Systems'    },
+            { key: 'threads',     label: 'Taps & Drills'      },
             { key: 'abs',         label: 'Trailer ABS'        },
           ] as { key: ActiveTab; label: string }[]).filter(tab => !reeferSurface || REEFER_SURFACE_TABS.includes(tab.key)).map(tab => (
             <button
@@ -4351,6 +4353,9 @@ export default function HDQuickWrenchPage({ searchParams }: { searchParams?: Pro
         {/* ══════════════════════════════════════════════════════════════════════
             TRAILER ABS TAB
         ══════════════════════════════════════════════════════════════════════ */}
+        {/* TAPS & DRILLS - static sheet, no model call (components/hd/ThreadReferencePanel). */}
+        {activeTab === 'threads' && <ThreadReferencePanel />}
+
         {activeTab === 'abs' && (
           <TrailerABSPanel
             laborRate={laborRate}
