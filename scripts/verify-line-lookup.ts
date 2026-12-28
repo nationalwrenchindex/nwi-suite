@@ -158,11 +158,11 @@ async function live(): Promise<void> {
   record('inventory: a negative markup is refused', bad.status === 422, String(bad.status))
 
   // An HD line keeps its part_id.
-  const realWo = await one(`hd_work_orders?select=*&user_id=eq.${OWNER}&status=eq.in_progress&work_order_number=not.is.null&limit=1`)
-  if (!realWo) throw new Error('no real in-progress HD work order to copy')
+  const realWo = await one(`hd_work_orders?select=*&user_id=eq.${OWNER}&status=neq.draft&work_order_number=not.like.SMOKE*&limit=1`)
+  if (!realWo) throw new Error('no real HD work order to copy')
   const copy: Row = { ...realWo }
   for (const k of ['id', 'created_at', 'updated_at', 'converted_invoice_id', 'public_token', 'source_quote_id', 'quote_id']) delete copy[k]
-  const wo = await insert('hd_work_orders', { ...copy, work_order_number: `SMOKE-${TAG}`, customer_name: `SMOKE ${TAG}`, customer_id: null, fleet_account_id: null, unit_id: null })
+  const wo = await insert('hd_work_orders', { ...copy, work_order_number: `SMOKE-${TAG}`, customer_name: `SMOKE ${TAG}`, customer_id: null, fleet_account_id: null, unit_id: null, status: 'in_progress' })
   made.hd_work_orders.push(String(wo.id))
   const put = await api('PUT', `/api/hd/work-orders/${wo.id}/line-items`, { line_items: [
     { type: 'part', description: 'SMOKE looked up', part_number: pn, quantity: 1, unit_cost: 10, markup_percent: 50, part_id: part.id },
