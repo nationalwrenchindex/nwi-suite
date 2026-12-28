@@ -9,6 +9,10 @@ import { SERVICE_TYPES } from '@/lib/scheduler'
 import { money } from '@/lib/format'
 import { RemoveUnitButton } from '@/components/units/RemoveUnitDialog'
 import { RemoveCustomerButton } from '@/components/units/RemoveCustomerDialog'
+import AddressAutofill from '@/components/hd/AddressAutofill'
+import BarcodeScanner, { isBarcodeDetectorSupported } from '@/components/inventory/BarcodeScanner'
+import { checkVin } from '@/lib/vin-check'
+import { lookupVin } from '@/components/shared/VinDecodeField'
 
 // ─── Formatters ───────────────────────────────────────────────────────────────
 
@@ -95,6 +99,11 @@ function AddCustomerForm({ onCreated }: { onCreated: (c: CustomerListItem) => vo
       </div>
 
       <p className="nwi-label !mb-0 pt-1">Billing Address</p>
+      {/* One line, typed or pasted, split into the fields below (lib/hd/address-parse,
+          the HD forms' parser). No lookup service: nothing leaves the browser. */}
+      <AddressAutofill dark
+        value={{ address_line1: form.address_line1, address_line2: form.address_line2, city: form.city, state: form.state, zip: form.zip }}
+        onChange={a => setForm(p => ({ ...p, ...a }))} />
       <div><label className="nwi-label">Address line 1</label><input value={form.address_line1} onChange={e => set('address_line1', e.target.value)} className="nwi-input" placeholder="4521 Main St" /></div>
       <div><label className="nwi-label">Address line 2</label><input value={form.address_line2} onChange={e => set('address_line2', e.target.value)} className="nwi-input" placeholder="Suite 200 (optional)" /></div>
       <div className="grid grid-cols-3 gap-3">
@@ -144,14 +153,52 @@ function AddVehicleForm({ customerId, onCreated }: { customerId: string; onCreat
 
   function set(k: keyof typeof blank, v: string) { setForm(p => ({ ...p, [k]: v })) }
 
+  // SCAN VIN (workstream 4). Offered only where the browser has a barcode detector,
+  // decided after mount so the server render and the first client render agree.
+  const [canScan, setCanScan] = useState(false)
+  const [scanning, setScanning] = useState(false)
+  const [vinNote, setVinNote] = useState<{ ok: boolean; text: string } | null>(null)
+  useEffect(() => { setCanScan(isBarcodeDetectorSupported()) }, [])
+
+  /** A VIN that passed the check: decoded, and only EMPTY fields filled from it. */
+  async function applyVin(vin: string) {
+    setForm(p => ({ ...p, vin }))
+    const r = await lookupVin(vin)
+    if ('error' in r) { setVinNote({ ok: true, text: `VIN ${vin} checks out. ${r.error}` }); return }
+    const v = r.vehicle
+    setForm(p => ({
+      ...p,
+      year:   p.year.trim()   ? p.year   : (v.year ?? ''),
+      make:   p.make.trim()   ? p.make   : (v.make ?? ''),
+      model:  p.model.trim()  ? p.model  : (v.model ?? ''),
+      engine: p.engine.trim() ? p.engine : (v.engine ?? ''),
+    }))
+    setVinNote({ ok: true, text: `VIN ${vin}: ${[v.year, v.make, v.model].filter(Boolean).join(' ')}` })
+  }
+
+  function scanned(raw: string) {
+    setScanning(false)
+    const c = checkVin(raw)
+    // A misread is never put in the box, so it can never be saved.
+    if (!c.ok) { setVinNote({ ok: false, text: `Scanned "${c.vin}" - ${c.reason}` }); return }
+    void applyVin(c.vin)
+  }
+
   async function submit(e: React.FormEvent) {
     e.preventDefault()
     if (!form.make.trim() || !form.model.trim()) { setError('Make and model are required.'); return }
+    // NEVER SAVE A FAILED VIN (lib/vin-check). Blank is fine: the VIN is optional.
+    let vin = ''
+    if (form.vin.trim()) {
+      const c = checkVin(form.vin)
+      if (!c.ok) { setError(`VIN: ${c.reason}`); return }
+      vin = c.vin
+    }
     setLoad(true); setError(null)
     const payload: CreateVehiclePayload = {
       customer_id: customerId, make: form.make.trim(), model: form.model.trim(),
       year: form.year ? Number(form.year) : null, trim: form.trim || null,
-      vin: form.vin || null, color: form.color || null,
+      vin: vin || null, color: form.color || null,
       mileage: form.mileage ? Number(form.mileage) : null,
       license_plate: form.license_plate || null, engine: form.engine || null,
       transmission: (form.transmission as CreateVehiclePayload['transmission']) || null,
@@ -180,7 +227,19 @@ function AddVehicleForm({ customerId, onCreated }: { customerId: string; onCreat
         <div><label className="nwi-label">Color</label><input value={form.color} onChange={e => set('color', e.target.value)} className="nwi-input" placeholder="Magnetic Gray" /></div>
       </div>
       <div className="grid grid-cols-2 gap-2">
-        <div><label className="nwi-label">VIN</label><input value={form.vin} onChange={e => set('vin', e.target.value.toUpperCase())} className="nwi-input font-mono" placeholder="1FTFW1ET…" maxLength={17} /></div>
+        <div>
+          <label className="nwi-label">VIN</label>
+          <div className="flex gap-1">
+            <input value={form.vin} onChange={e => { set('vin', e.target.value.toUpperCase()); setVinNote(null) }}
+              onBlur={e => { const c = checkVin(e.target.value); if (e.target.value.trim()) { if (c.ok) void applyVin(c.vin); else setVinNote({ ok: false, text: c.reason }) } }}
+              className="nwi-input font-mono" placeholder="1FTFW1ET…" maxLength={18} data-testid="vehicle-vin" />
+            {canScan && (
+              <button type="button" onClick={() => { setVinNote(null); setScanning(true) }} data-testid="vin-scan"
+                className="shrink-0 px-2 rounded-lg border border-dark-border text-white/70 text-xs hover:text-orange">Scan</button>
+            )}
+          </div>
+          {vinNote && <p data-testid="vin-note" className={`text-xs mt-1 ${vinNote.ok ? 'text-white/50' : 'text-amber-300'}`}>{vinNote.text}</p>}
+        </div>
         <div><label className="nwi-label">License Plate</label><input value={form.license_plate} onChange={e => set('license_plate', e.target.value.toUpperCase())} className="nwi-input" placeholder="ABC-1234" /></div>
       </div>
       <div className="grid grid-cols-2 gap-2">
@@ -199,6 +258,7 @@ function AddVehicleForm({ customerId, onCreated }: { customerId: string; onCreat
       <div className="flex gap-2">
         <button type="submit" disabled={loading} className="flex-1 btn-primary text-sm py-2">{loading ? 'Saving…' : 'ADD VEHICLE'}</button>
       </div>
+      {scanning && <BarcodeScanner title="SCAN VIN" onScanned={scanned} onClose={() => setScanning(false)} />}
     </form>
   )
 }

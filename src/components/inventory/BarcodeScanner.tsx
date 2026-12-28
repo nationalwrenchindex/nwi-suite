@@ -5,14 +5,24 @@ import { useEffect, useRef, useState } from 'react'
 interface Props {
   onScanned: (barcode: string) => void
   onClose: () => void
+  /** Header text. Default "SCAN BARCODE" (the inventory scan). */
+  title?: string
 }
+
+/**
+ * Every format this scanner asks for. The six the inventory scan has always read come
+ * first and are never dropped; code_39 (the VIN label on a door jamb) and data_matrix
+ * (newer VIN and part labels) were added Dec 28.
+ */
+export const SCAN_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'qr_code', 'code_39', 'data_matrix'] as const
+const LEGACY_FORMATS = SCAN_FORMATS.slice(0, 6)
 
 // BarcodeDetector is not in lib.dom.d.ts yet
 declare global {
   interface Window {
-    BarcodeDetector?: new (options?: { formats?: string[] }) => {
+    BarcodeDetector?: (new (options?: { formats?: string[] }) => {
       detect(source: ImageBitmapSource): Promise<{ rawValue: string; format: string }[]>
-    }
+    }) & { getSupportedFormats?: () => Promise<string[]> }
   }
 }
 
@@ -20,7 +30,7 @@ export function isBarcodeDetectorSupported(): boolean {
   return typeof window !== 'undefined' && 'BarcodeDetector' in window
 }
 
-export default function BarcodeScanner({ onScanned, onClose }: Props) {
+export default function BarcodeScanner({ onScanned, onClose, title = 'SCAN BARCODE' }: Props) {
   const videoRef    = useRef<HTMLVideoElement>(null)
   const rafRef      = useRef<number>(0)
   const streamRef   = useRef<MediaStream | null>(null)
@@ -34,7 +44,15 @@ export default function BarcodeScanner({ onScanned, onClose }: Props) {
       return
     }
 
-    const detector = new window.BarcodeDetector!({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'qr_code'] })
+    // A browser that refuses a format name in the constructor must not lose the scan it
+    // always had: the full list is tried first, then the six the inventory scan has
+    // always used, exactly as before.
+    let detector: InstanceType<NonNullable<typeof window.BarcodeDetector>>
+    try {
+      detector = new window.BarcodeDetector!({ formats: [...SCAN_FORMATS] })
+    } catch {
+      detector = new window.BarcodeDetector!({ formats: [...LEGACY_FORMATS] })
+    }
 
     async function startCamera() {
       try {
@@ -99,7 +117,7 @@ export default function BarcodeScanner({ onScanned, onClose }: Props) {
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 bg-black/80">
         <p className="text-white font-condensed font-bold text-lg tracking-wide">
-          SCAN BARCODE
+          {title}
         </p>
         <button
           onClick={handleClose}
