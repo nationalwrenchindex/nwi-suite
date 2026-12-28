@@ -43,14 +43,19 @@ const app = (path: string, init?: RequestInit) =>
 
 const madeUnits: string[] = []
 const madeExpenses: string[] = []
+const madeAllocs: string[] = []
 
 /** Submit the page's server-action form the way a browser without JS would. */
 async function submitUnitForm(editId: string, fields: Record<string, string>): Promise<{ status: number; location: string | null; error?: string }> {
   const html = await (await app(`/hd/fleet-units?edit=${editId}`)).text()
-  const actionInputs = [...html.matchAll(/<input[^>]*name="(\$ACTION_[^"]+)"[^>]*?(?:value="([^"]*)")?[^>]*>/g)]
+  const actionInputs = [...html.matchAll(/<input[^>]*name="\$ACTION_[^"]+"[^>]*>/g)].map(m => m[0])
   if (!actionInputs.length) return { status: 0, location: null, error: 'no $ACTION_ input on the unit form' }
   const fd = new FormData()
-  for (const m of actionInputs) fd.append(m[1], (m[2] ?? '').replace(/&quot;/g, '"').replace(/&amp;/g, '&'))
+  const unesc = (v: string) => v.replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+  for (const tag of actionInputs) {
+    const name = /name="([^"]+)"/.exec(tag)![1]
+    fd.append(name, unesc(/value="([^"]*)"/.exec(tag)?.[1] ?? ''))
+  }
   for (const [k, v] of Object.entries(fields)) fd.append(k, v)
   const res = await app(`/hd/fleet-units?edit=${editId}`, { method: 'POST', body: fd, redirect: 'manual' })
   return { status: res.status, location: res.headers.get('location') ?? res.headers.get('x-action-redirect') }
@@ -69,7 +74,12 @@ async function main() {
   record('1a sent invoices are inside Outstanding (fixture has some)', sentDb > 0 && (outstandingFromTotals(inv.totals) ?? 0) >= sentDb, `sent ${sentDb}`)
   record('1a no totals -> no figure, never $0', outstandingFromTotals(null) === null && outstandingFromTotals(undefined) === null)
 
-  // ── 1b held_by ──
+  // ── 1b held_by ── an allocation of our own, so this cannot pass on an empty set
+  const [invRow] = await rest(`inventory?select=part_id,location_id&user_id=eq.${OWNER}&limit=1`)
+  const [woRow] = await rest(`hd_work_orders?select=id,work_order_number&user_id=eq.${OWNER}&work_order_number=not.is.null&status=neq.completed&limit=1`)
+  if (!invRow || !woRow) throw new Error('smoke account has no inventory row or work order to allocate against')
+  const [alloc] = await rest('stock_allocation', { method: 'POST', body: JSON.stringify({ user_id: OWNER, part_id: invRow.part_id, location_id: invRow.location_id, work_order_kind: 'hd', work_order_id: woRow.id, quantity: 3 }) })
+  madeAllocs.push(String(alloc.id))
   const stock = await (await app('/api/parts/stock')).json() as { stock?: Array<Row & { held_by?: Array<{ quantity: number; number: string | null }> }> }
   const rows = stock.stock ?? []
   const allocated = rows.filter(r => Number(r.allocated) > 0)
@@ -77,6 +87,8 @@ async function main() {
   record('1b held_by quantities add up to allocated on every allocated row',
     allocated.every(r => (r.held_by ?? []).reduce((s, h) => s + h.quantity, 0) === Number(r.allocated)),
     `${allocated.length} allocated rows`)
+  const mine = rows.find(r => r.part_id === invRow.part_id && r.location_id === invRow.location_id)
+  record('1b the fixture allocation shows its work order number', !!mine && (mine.held_by ?? []).some(h => h.number === woRow.work_order_number && h.quantity >= 3), JSON.stringify(mine?.held_by))
   record('1b held_by names a work order number', allocated.every(r => (r.held_by ?? []).every(h => typeof h.number === 'string' && h.number.length > 0)),
     allocated.map(r => (r.held_by ?? []).map(h => `${h.quantity} on ${h.number}`).join(', ')).join(' | ') || 'no allocated rows')
 
@@ -143,11 +155,12 @@ async function main() {
   record('1e local today is the local calendar day', localTodayISO(new Date(2026, 11, 28, 23, 30)) === '2026-12-28')
 
   // ── 1f tenths ──
-  const woNew = await (await app('/hd/work-orders/new')).text()
-  record('1f estimated hours accept tenths', /step="0\.1"/.test(woNew) && !/step="0\.5"/.test(woNew))
+  const woNew = await (await app('/hd/work-orders?new=1')).text()
+  record('1f estimated hours accept tenths', /step="0\.1"/.test(woNew) && !/step="0\.5"/.test(woNew), [...woNew.matchAll(/step="[^"]*"/g)].map(m => m[0]).join(' ') || 'no step attributes')
 }
 
 main().catch(e => { record('crashed', false, e instanceof Error ? e.message : String(e)) }).finally(async () => {
+  for (const id of madeAllocs) await rest(`stock_allocation?id=eq.${id}&user_id=eq.${OWNER}`, { method: 'DELETE' }).catch(e => console.log('cleanup alloc', id, e.message))
   for (const id of madeExpenses) await rest(`hd_expenses?id=eq.${id}&user_id=eq.${OWNER}`, { method: 'DELETE' }).catch(() => {})
   for (const id of madeUnits) await rest(`hd_units?id=eq.${id}&user_id=eq.${OWNER}`, { method: 'DELETE' }).catch(e => console.log('cleanup unit', id, e.message))
   const leftU = await rest(`hd_units?select=id&user_id=eq.${OWNER}&unit_number=like.SMOKE-SF-*`)
