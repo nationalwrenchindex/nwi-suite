@@ -17,7 +17,7 @@ import { shownAvailable } from '@/lib/parts/stock-display'
 interface StockRow {
   inventory_id: string; part_id: string; location_id: string; location_name: string | null
   location_kind: string | null; bin: string | null; on_hand: number; min_qty: number | null
-  last_cost: number | null; sell_price: number | null; allocated: number; available: number
+  last_cost: number | null; sell_price: number | null; markup_percent?: number | null; allocated: number; available: number
   below_minimum: boolean; negative: boolean
   part_number: string; description: string | null; part_type: string; manufacturer: string
   /** The open work orders behind `allocated` (stock_allocation, released_at null). */
@@ -129,7 +129,7 @@ export default function PartsInventory({ scope }: { scope: 'all' | 'reefer' }) {
           <table className="w-full text-sm min-w-[860px]">
             <thead>
               <tr className="text-left text-xs" style={{ color: 'var(--hd-text-faint)' }}>
-                {['Part', 'Location', 'Bin', 'On hand', 'On jobs', 'Available', 'Minimum', 'Last paid', 'Sell', ''].map(h => (
+                {['Part', 'Location', 'Bin', 'On hand', 'On jobs', 'Available', 'Minimum', 'Last paid', 'Sell', 'Markup', ''].map(h => (
                   <th key={h} className="px-3 py-2 font-semibold">{h}</th>
                 ))}
               </tr>
@@ -171,7 +171,8 @@ export default function PartsInventory({ scope }: { scope: 'all' | 'reefer' }) {
                   </td>
                   <td className="px-3 py-2">{r.min_qty ?? 'not set'}</td>
                   <td className="px-3 py-2">{money(r.last_cost)}</td>
-                  <td className="px-3 py-2">{money(r.sell_price)}</td>
+                  <td className="px-3 py-2" data-testid="stock-sell">{money(r.sell_price)}</td>
+                  <td className="px-3 py-2" data-testid="stock-markup">{r.markup_percent == null ? '--' : `${Number(r.markup_percent)}%`}</td>
                   <td className="px-3 py-2">
                     <div className="flex flex-wrap gap-1">
                       {(['count', 'transfer', 'edit', 'history'] as const).map(m => (
@@ -379,22 +380,25 @@ function EditPanel({ row, onDone, onCancel }: { row: StockRow; onDone: (m: strin
   const [bin, setBin] = useState(row.bin ?? '')
   const [min, setMin] = useState(row.min_qty == null ? '' : String(row.min_qty))
   const [sell, setSell] = useState(row.sell_price == null ? '' : String(row.sell_price))
+  const [markup, setMarkup] = useState(row.markup_percent == null ? '' : String(row.markup_percent))
   const { busy, err, run } = useSave(onDone)
   return (
     <Panel title={`${row.part_number} at ${row.location_name ?? 'Shop'}`} onCancel={onCancel}>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
         <label className="block"><Label>Bin</Label>
           <input value={bin} onChange={e => setBin(e.target.value)} className={inputCls} style={field} /></label>
         <label className="block"><Label>Minimum to keep (blank = none set)</Label>
           <input value={min} onChange={e => setMin(e.target.value)} inputMode="numeric" className={inputCls} style={field} /></label>
         <label className="block"><Label>Your sell price</Label>
-          <input value={sell} onChange={e => setSell(e.target.value)} inputMode="decimal" className={inputCls} style={field} /></label>
+          <input data-testid="stock-edit-sell" value={sell} onChange={e => setSell(e.target.value)} inputMode="decimal" className={inputCls} style={field} /></label>
+        <label className="block"><Label>Your markup % (blank = shop default)</Label>
+          <input data-testid="stock-edit-markup" value={markup} onChange={e => setMarkup(e.target.value)} inputMode="decimal" className={inputCls} style={field} /></label>
       </div>
       <p className="text-xs" style={{ color: 'var(--hd-text-muted)' }}>
-        For your reference. A work order prices a part from its cost and the work order&apos;s own markup, not from this figure.
+        When this part number is typed on a NEW line, the line is filled from these: your sell price first, then your markup, then the shop&apos;s default markup. A line already on a work order keeps its own price.
       </p>
       <SaveRow busy={busy} err={err} label="Save" onSave={() => void run(
-        { action: 'settings', part_id: row.part_id, location_id: row.location_id, bin, min_qty: min, sell_price: sell }, `Saved ${row.part_number}.`)} />
+        { action: 'settings', part_id: row.part_id, location_id: row.location_id, bin, min_qty: min, sell_price: sell, markup_percent: markup }, `Saved ${row.part_number}.`)} />
     </Panel>
   )
 }

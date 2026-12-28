@@ -22,7 +22,7 @@ import TaxExemptionField, {
 import { useEffect, useRef, useState } from 'react'
 import CustomerUnitPicker from '@/components/work-orders/CustomerUnitPicker'
 import LineItemEditor from '@/components/shared/LineItemEditor'
-import { totalLaborHours, type EditItem } from '@/components/shared/line-items'
+import { totalLaborHours, confirmZeroPriced, type EditItem } from '@/components/shared/line-items'
 import { documentMoney } from '@/lib/document-money'
 import {
   DiscountEditor, EMPTY_DISCOUNT, discountFromDraft, type DiscountDraft,
@@ -147,7 +147,7 @@ export default function NewQuoteForm({
   }, [customerId])
   const exemption = exemptionFromDraft(exDraft)
   const docMoney = documentMoney({
-    items, markupPct, laborRate, taxPct,
+    items, markupPct, laborRate, taxPct, recordLineCost: true,
     taxSettings: exemptSettings(taxSettings, exemption, null, taxSettings),
     extrasSettings, extras: { travelHours, mileageMiles },
     discount: discountFromDraft(discountDraft),
@@ -157,6 +157,7 @@ export default function NewQuoteForm({
   const laborHours   = totalLaborHours({ items, laborHours: 0 })
 
   async function submit() {
+    if (!confirmZeroPriced(items)) return
     setError(null)
     // Never price or save on rates that have not arrived (lib/document-rate-seed).
     if (!seeded) {

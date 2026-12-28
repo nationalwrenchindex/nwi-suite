@@ -90,6 +90,8 @@ interface SearchResponse {
 }
 
 export interface PickedPart {
+  /** The catalog part (migration 203). Optional: a hand-typed part has none. */
+  part_id?: string
   part_number: string
   description: string
   unit_cost: number | null
@@ -444,6 +446,7 @@ export default function PartsFinder({ mode, lockedUnit, onPick, markupPercent }:
                   <button
                     type="button"
                     onClick={() => onPick({
+                      part_id: part.id,
                       part_number: part.part_number,
                       description: part.description ?? part.part_type,
                       // The COST goes to the line. The line then prices itself off the

@@ -9,7 +9,7 @@ import {
 
 import { allocateForWorkOrder, partLinesFromRows } from '@/lib/inventory/ledger'
 import { isJobStatus, isMissingJobsSchema, type WorkOrderJob } from '@/lib/hd/work-order-jobs'
-import { LINE_SELECT, loadLinesAndJobs } from '@/lib/hd/work-order-jobs-load'
+import { LINE_SELECT, loadLinesAndJobs, isMissingPartIdColumn } from '@/lib/hd/work-order-jobs-load'
 import { isMissingRepairItemColumn, isUuid, usableCardIds, withoutRepairItem } from '@/lib/hd/labor-card-link'
 import { workOrderLinesTaxUpdate } from '@/lib/hd/work-order-tax-refresh'
 import { loadHdShopExtras } from '@/lib/hd/hd-extras-load'
@@ -138,7 +138,10 @@ export async function PUT(
     // The line's comment (migration 197). Never priced, never part of normalizeLine,
     // which LD segments share. Sent only by a card that has the column.
     const detail = cleanProcedure((raw[i] as { detail?: unknown }).detail)
-    rows.push({ ...line, work_order_id: workOrderId, ...(detail ? { detail } : {}) })
+    // The catalog part (203) a part line was looked up or picked as. A uuid on a part line
+    // only; the foreign key refuses one that is not in the catalog. Never priced.
+    const sentPart = (raw[i] as { part_id?: unknown }).part_id
+    rows.push({ ...line, work_order_id: workOrderId, ...(detail ? { detail } : {}), part_id: line.type === 'part' && isUuid(sentPart) ? sentPart : null })
     lineJob.push(sentJobs ? n : 1)
   }
 
@@ -195,7 +198,12 @@ export async function PUT(
       .select(sel)
       .order('sort_order', { ascending: true })
     const sel197 = before197.has197 ? ', detail' : ''
-    let { data, error } = await insert(rows, `${base}, repair_item_id${sel197}`)
+    let { data, error } = await insert(rows, `${base}, repair_item_id${sel197}, part_id`)
+    // Before 203: the same lines, without the catalog link. Nothing else changes.
+    if (error && isMissingPartIdColumn(error)) {
+      rows.forEach(r => { delete r.part_id })
+      ;({ data, error } = await insert(rows, `${base}, repair_item_id${sel197}`))
+    }
     // Before 187: the same lines, without the card. Nothing else changes.
     if (error && isMissingRepairItemColumn(error)) ({ data, error } = await insert(withoutRepairItem(rows), `${base}${sel197}`))
 

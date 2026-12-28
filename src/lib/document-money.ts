@@ -31,6 +31,8 @@ import { serviceCallColumns, serviceCallOf, type ServiceCall } from '@/lib/servi
 export interface DocumentMoneyInput {
   items:       EditItem[]
   markupPct:   number
+  /** See LineInputs.recordLineCost. LD quote and work order editors only. */
+  recordLineCost?: boolean
   /** The document's own rate: the default a new labour line starts at. */
   laborRate:   number
   /** Legacy single labour pair. 0 for the multi-line editors, whose labour is in items. */
@@ -160,6 +162,7 @@ export function documentMoney(input: DocumentMoneyInput): DocumentMoney {
     laborRate:   input.laborRate,
     taxPct:      input.taxPct,
     taxSettings: input.taxSettings,
+    recordLineCost: !!input.recordLineCost,
   }
   const t = computeTotals(lineInputs)
   // Shop supplies is a percentage of the POST-markup parts total - the figure the

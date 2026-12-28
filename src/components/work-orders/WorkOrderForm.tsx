@@ -14,6 +14,7 @@ import { documentTaxSettings } from '@/lib/tax'
 import { useRouter } from 'next/navigation'
 import LineItemEditor from '@/components/shared/LineItemEditor'
 import {
+  confirmZeroPriced,
   fromLineItems, validateLines, totalLaborHours,
   markupOnReopen, markupLabel,
   type EditItem,
@@ -212,7 +213,7 @@ export default function WorkOrderForm({
   // lines, the extras on top of the POST-markup parts total, everything taxed in its
   // own bucket. An existing work order is re-totalled under the tax it RECORDED.
   const docMoney = documentMoney({
-    items, markupPct, laborRate, laborHours, taxPct,
+    items, markupPct, laborRate, laborHours, taxPct, recordLineCost: true,
     // The exemption is applied per bucket on top of the terms this work order is priced
     // under; a lifted one goes back to the shop's setting (lib/tax-exemption).
     taxSettings: exemptSettings(
@@ -323,6 +324,7 @@ export default function WorkOrderForm({
   }
 
   async function save() {
+    if (!confirmZeroPriced(items)) return
     if (await persist() && !isNew) { flash('Saved.'); router.refresh() }
   }
 

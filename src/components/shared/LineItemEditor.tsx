@@ -18,7 +18,7 @@
 
 import { useState } from 'react'
 import type { LineItem } from '@/types/financials'
-import { chargesNothing, isLaborEdit, type EditItem, type LineKind } from './line-items'
+import { chargesNothing, isLaborEdit, zeroPricedParts, type EditItem, type LineKind } from './line-items'
 import { money } from '@/lib/format'
 
 const fmt = (n: number | null | undefined) =>
@@ -31,6 +31,8 @@ const GRID = 'grid-cols-[1fr_104px_56px_80px_80px_84px]'
 interface RowVals {
   description:       string
   part_number:       string
+  /** The catalog part the number resolved to (workstream 3). Null until looked up. */
+  part_id?:          string | null
   quantity:          number
   unit_price:        number
   detail:            string
@@ -167,7 +169,19 @@ function RowForm({
           className="nwi-input text-sm w-full font-mono"
           placeholder="Part number (optional)"
           value={vals.part_number}
-          onChange={e => setVals(v => ({ ...v, part_number: e.target.value }))}
+          onChange={e => setVals(v => ({ ...v, part_number: e.target.value, part_id: null }))}
+          onBlur={e => {
+            // The catalog part this number is, by the one normalizer stock uses. Read only;
+            // it fills nothing on LD, it only records which part the line is.
+            const n = e.target.value.trim()
+            if (!n || vals.part_id) return
+            fetch(`/api/parts/lookup?kind=ld&number=${encodeURIComponent(n)}`)
+              .then(r => r.ok ? r.json() : null)
+              .then((r: { part_id?: string | null } | null) => {
+                if (r?.part_id) setVals(v => v.part_number.trim() === n ? { ...v, part_id: r.part_id } : v)
+              })
+              .catch(() => {})
+          }}
         />
       )}
       <div className="grid grid-cols-2 gap-2">
@@ -268,6 +282,7 @@ export default function LineItemEditor({
     setEditingVals({
       description:       item.description,
       part_number:       item.part_number ?? '',
+      part_id:           item.part_id ?? null,
       quantity:          item.quantity,
       unit_price:        item.unit_price,
       detail:            item.detail ?? '',
@@ -286,6 +301,10 @@ export default function LineItemEditor({
       quantity:    v.quantity,
       unit_price:  v.unit_price,
     }
+    // part_id is cleared the moment the number is edited (onChange), so one still set
+    // here is the part this number resolved to.
+    delete next.part_id
+    if (!labor && v.part_id && v.part_number.trim()) next.part_id = v.part_id
     delete next.detail; delete next.included; delete next.customer_supplied
     if (v.detail.trim()) next.detail = v.detail
     if (v.included) next.included = true
@@ -439,6 +458,11 @@ export default function LineItemEditor({
             {allowLabor ? 'Add Part Line' : 'Add Line Item'}
           </button>
         </div>
+      )}
+      {zeroPricedParts(items) > 0 && (
+        <p data-testid="zero-price-warning" className="px-4 py-2 border-t border-white/5 text-xs font-semibold text-amber-300">
+          {zeroPricedParts(items) === 1 ? '1 part line is' : `${zeroPricedParts(items)} part lines are`} $0.00 - enter a price, or mark it included or customer-supplied
+        </p>
       )}
     </div>
   )
