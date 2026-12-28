@@ -482,7 +482,8 @@ function InvoicesTab() {
   // Outstanding is everything a customer still owes: the server buckets by exact
   // status, and an invoice that has been SENT lands in `sent` - counted by neither
   // card before, so a shop with $4,532 owed saw $0. unpaid + sent + overdue.
-  const totalUnpaid = outstandingFromTotals(totals)
+  // Derived from payments when the server sent it (203); else the status buckets.
+  const totalUnpaid = totals && typeof totals.outstanding === 'number' ? totals.outstanding : outstandingFromTotals(totals)
   const totalPaid   = totals ? Number(totals.paid   ?? 0) : null
 
   return (

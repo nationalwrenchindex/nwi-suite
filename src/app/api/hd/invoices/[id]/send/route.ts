@@ -250,6 +250,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
   }
 
+  // What the message quotes as due. With payments recorded (203) it is the balance -
+  // the total less money already handed over; with none it is the total, as before.
+  const { data: paidRows } = await supabase.from('payments').select('amount')
+    .eq('user_id', user.id).eq('invoice_kind', 'hd').eq('invoice_id', id)
+  const received = Math.round((paidRows ?? []).reduce((t, r) => t + Number(r.amount), 0) * 100) / 100
+  const amountDue = paidRows && paidRows.length > 0
+    ? Math.round((Number(effectiveTotal ?? 0) - received) * 100) / 100
+    : effectiveTotal
+
   /**
    * Every "not delivered" exit. Undoes the late fee first when one was applied,
    * so a failed send never leaves a charge on an invoice the customer never got.
@@ -369,7 +378,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       // effectiveTotal, not invoice.total: when a late fee was just applied the
       // customer must be quoted the new figure, which is the whole point of
       // charging before sending.
-      total:         effectiveTotal,
+      total:         amountDue,
       url:           publicUrl,
       hasReports,
     })
@@ -443,7 +452,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     businessPhone: profile?.phone as string | null | undefined,
     invoiceNumber: invoice.invoice_number as string,
     // Post-late-fee figure — see the email branch.
-    total:         effectiveTotal,
+    total:         amountDue,
     url:           publicUrl,
     hasReports,
   })

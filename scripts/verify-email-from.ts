@@ -64,6 +64,7 @@ const CUSTOMER: Record<string, string> = {
   'src/lib/shared/customer-email.ts': 'LD work-order approval request (segments/send) to the customer',
   'src/lib/notifications.ts': 'booking confirmation, reminder, on-my-way, work started, job complete - to the customer (notifyMechanic, to the subscriber, passes no name)',
   'src/app/api/hd/fleet-accounts/[id]/managers/route.ts': "fleet-records login invite to the customer's fleet manager",
+  'src/app/api/payments/[id]/receipt/route.ts': 'payment receipt to the customer (migration 203), LD and HD',
 }
 const INTERNAL: Record<string, string> = {
   'src/app/api/invoices/public/[token]/view/route.ts': 'tells the SUBSCRIBER their invoice was viewed',

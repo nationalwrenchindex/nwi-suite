@@ -50,6 +50,8 @@ import { money } from '@/lib/format'
 import { customerUnitPrice } from '@/lib/customer-copy'
 import { odometerLine } from '@/lib/odometer'
 import { vehicleFromSnapshot } from '@/lib/unit-removal'
+import InvoicePaymentsBlock from '@/components/payments/InvoicePaymentsBlock'
+import { paymentsSummary, type PaymentRow } from '@/lib/payments'
 
 // internal_notes is DELIBERATELY ABSENT and must stay absent. It is the shop-only
 // field added by migration 142 precisely so a tech's notes have somewhere to go that
@@ -445,6 +447,15 @@ export default async function PublicInvoicePage(
   const displayTaxAmt   = detailerTax      ?? inv.tax_amount
   const displayTotal    = detailerTotal    ?? inv.total
 
+  // Money already received (203). Its own read, filtered by this invoice's id; a read
+  // failure (203 not applied) is no payments. None -> null, and the total prints exactly
+  // as it always has - no Payments section, no Balance Due repeating the total.
+  const { data: payRows } = await sc.from('payments')
+    .select('id, amount, paid_at, method, reference, note, receipt_sent_at, reverses_id, created_at')
+    .eq('invoice_kind', 'ld').eq('invoice_id', inv.id)
+  const payments = paymentsSummary(Number(displayTotal ?? 0),
+    ((payRows ?? []) as PaymentRow[]).map(r => ({ ...r, amount: Number(r.amount), note: null })))
+
   // ── Parts & labour, described properly ──────────────────────────────────────
   // "Labor, Qty 2" told the customer nothing. A labour line now says how many
   // HOURS and at what rate, and a bare "Labor" borrows the job it belonged to.
@@ -836,10 +847,11 @@ export default async function PublicInvoicePage(
                   style={{ borderTop: `2px solid ${ORANGE}`, marginTop: 4 }}
                 >
                   <span className="font-bold text-base uppercase tracking-wide" style={{ color: TEXT }}>
-                    {isPaid ? 'Total Paid' : 'Total Due'}
+                    {isPaid ? 'Total Paid' : payments ? 'Total' : 'Total Due'}
                   </span>
                   <span className="font-bold text-3xl" style={{ color: ORANGE }}>{fmt(displayTotal)}</span>
                 </div>
+                {payments && !isPaid && <InvoicePaymentsBlock summary={payments} ink={TEXT} />}
               </div>
             </div>
           </div>

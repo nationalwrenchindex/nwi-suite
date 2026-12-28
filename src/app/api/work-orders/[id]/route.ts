@@ -19,6 +19,7 @@ import { allocateForWorkOrder, partLinesFromJson } from '@/lib/inventory/ledger'
 import { exemptionForWrite, isMissing198Column, MIGRATION_198_MESSAGE } from '@/lib/tax-exemption'
 import { vehicleFromSnapshot } from '@/lib/unit-removal'
 import { ldVehicleOnChange } from '@/lib/vehicle-detail'
+import { hasPayments } from '@/lib/payments-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -260,6 +261,13 @@ export async function DELETE(
   if (existing?.converted_invoice_id) {
     return NextResponse.json(
       { error: 'This work order has been invoiced and cannot be deleted.' },
+      { status: 409 },
+    )
+  }
+  // Money received against it (203) is history: deleting the work order would orphan it.
+  if (await hasPayments(supabase, user.id, 'work_order', 'ld', id)) {
+    return NextResponse.json(
+      { error: 'This work order has payments recorded against it, so it cannot be deleted. Reverse the payments first if they were made in error.' },
       { status: 409 },
     )
   }

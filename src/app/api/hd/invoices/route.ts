@@ -18,6 +18,9 @@ import { HD_INVOICE_LIST_SELECT, HD_INVOICE_DEFAULT_LIMIT, applyHDInvoiceListFil
 import { deductForInvoice, releaseAllocations } from '@/lib/inventory/ledger'
 import { linkDocumentFleetAndUnit, type DocumentLinkInput } from '@/lib/hd/document-links'
 import { exemptionForCreate } from '@/lib/hd/document-exemption'
+import { repointToInvoice } from '@/lib/payments-server'
+import { outstandingDerived } from '@/lib/hd/outstanding'
+import { paymentsByInvoice } from '@/lib/payments-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -79,9 +82,9 @@ export async function GET(req: NextRequest) {
   if (wantTotals) {
     try {
       // Only (status, total) — the narrowest row that can carry the sum.
-      const rows = await fetchAllRows<{ status: string; total: number | null }>((from, to) =>
+      const rows = await fetchAllRows<{ id: string; status: string; total: number | null }>((from, to) =>
         applyHDInvoiceListFilter(
-          supabase.from('hd_invoices').select('status, total').eq('user_id', user.id),
+          supabase.from('hd_invoices').select('id, status, total').eq('user_id', user.id),
           filter,
         )
           .order('id', { ascending: true })
@@ -92,6 +95,8 @@ export async function GET(req: NextRequest) {
         totals[r.status] = (totals[r.status] ?? 0) + Number(r.total ?? 0)
       }
       totals.invoice_count = rows.length
+      // Outstanding, derived (203): total less money received, per invoice still owed.
+      totals.outstanding = outstandingDerived(rows, await paymentsByInvoice(supabase, user.id, 'hd'))
     } catch (err) {
       console.error('[hd/invoices GET totals]', err)
       totals = undefined
@@ -373,6 +378,9 @@ export async function POST(req: NextRequest) {
       .eq('user_id', user.id)
       .neq('status', 'cancelled')
     if (woError) console.error('[hd/invoices] work order status flip failed', woError)
+    // Payments taken on the work order (a diagnostic fee, a deposit) MOVE to this
+    // invoice - re-pointed, never copied, so the money counts once (lib/payments-server).
+    await repointToInvoice(supabase, user.id, 'hd', body.work_order_id, String(data.id))
   }
 
   // Auto-log the customer into the tech's contacts (best-effort, never blocks).

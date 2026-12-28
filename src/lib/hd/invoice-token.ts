@@ -15,6 +15,7 @@ import { readTechCertNote } from '@/lib/hd/compliance-footer'
 import { sourceQuoteNumber } from '@/lib/hd/invoice-source'
 import { customerInvoiceProcedures } from '@/lib/hd/procedures'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { PaymentRow } from '@/lib/payments'
 
 // 32 bytes -> 64 hex chars, 256 bits of entropy. Overkill against brute force on
 // purpose: this URL travels through SMS, gets forwarded, and never expires, so the
@@ -47,6 +48,9 @@ export interface PublicInvoiceResult {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   invoice:  Record<string, any>
   branding: PublicInvoiceBranding
+  /** Money received (migration 203). Empty for nearly every invoice - and then the page
+   *  prints exactly as it did before payments existed. */
+  payments: PaymentRow[]
 }
 
 const BRANDING_SELECT =
@@ -144,8 +148,14 @@ export async function getInvoiceByToken(
 
   const p = (profile ?? {}) as Partial<PublicInvoiceBranding>
   const { note: techCertNote } = await readTechCertNote(svc, String(invoice.user_id))
+  // By invoice id AND its owner. A read failure (203 not applied) is no payments.
+  const { data: pay } = await svc.from('payments')
+    .select('id, amount, paid_at, method, reference, note, receipt_sent_at, reverses_id, created_at')
+    .eq('user_id', invoice.user_id).eq('invoice_kind', 'hd').eq('invoice_id', invoice.id)
+  const payments = ((pay ?? []) as PaymentRow[]).map(r => ({ ...r, amount: Number(r.amount), note: null }))
 
   return {
+    payments,
     // Procedures (migration 197) only when the invoice prints them: otherwise every
     // line's comment and the job write-ups are removed before the row leaves the server.
     invoice: customerInvoiceProcedures({ ...invoice, source_quote_number }),

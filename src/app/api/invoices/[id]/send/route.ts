@@ -243,7 +243,14 @@ export async function POST(
   let smsError: string | undefined
   let emailError: string | undefined
 
-  const grandTotal = fmtCurrency(inv.total as number)
+  // With payments recorded (203) the message quotes the balance - the total less money
+  // already handed over. With none it quotes the total, exactly as before.
+  const { data: paidRows } = await supabase.from('payments').select('amount')
+    .eq('user_id', user.id).eq('invoice_kind', 'ld').eq('invoice_id', id)
+  const received = Math.round((paidRows ?? []).reduce((t, r) => t + Number(r.amount), 0) * 100) / 100
+  const grandTotal = fmtCurrency(paidRows && paidRows.length > 0
+    ? Math.round((Number(inv.total ?? 0) - received) * 100) / 100
+    : inv.total as number)
   const invTotal   = typeof inv.total === 'number' ? inv.total : null
 
   // ── NWI Garage ────────────────────────────────────────────────────────────

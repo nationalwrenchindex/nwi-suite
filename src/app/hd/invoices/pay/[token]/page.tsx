@@ -73,5 +73,5 @@ export default async function PublicHDInvoicePayPage(
 
   if (!result) return <InvoiceUnavailable />
 
-  return <PublicInvoicePay invoice={result.invoice} branding={result.branding} />
+  return <PublicInvoicePay invoice={result.invoice} branding={result.branding} payments={result.payments} />
 }
