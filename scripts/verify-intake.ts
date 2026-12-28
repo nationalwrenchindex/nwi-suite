@@ -57,11 +57,12 @@ const record = (step: string, ok: boolean, detail = '') => {
     const d = await fetch(`${BASE}/api/vin-decode/${REAL}`, { headers: { cookie } })
     const j = await d.json().catch(() => ({})) as { vehicle?: { make?: string; year?: string } }
     record('the VIN decode a scan fills from answers on the deployed site', d.ok && !!j.vehicle?.make, `${d.status} ${JSON.stringify(j).slice(0, 120)}`)
-    for (const p of ['/intel', '/inventory']) {
-      const r = await fetch(`${BASE}${p}`, { headers: { cookie }, redirect: 'manual' })
-      const body = await r.text()
-      record(`${p} loads (the scan buttons sit on it)`, r.status === 200 && body.length > 1000, String(r.status))
-    }
+    const intel = await fetch(`${BASE}/intel`, { headers: { cookie }, redirect: 'manual' })
+    record('/intel loads (the Scan VIN button sits on its customers tab)', intel.status === 200 && (await intel.text()).length > 1000, String(intel.status))
+    // /inventory (the part scanner) is DETAILER-only by design; the smoke account is not
+    // one, so the page answering with its redirect to /dashboard is the page working.
+    const inv = await fetch(`${BASE}/inventory`, { headers: { cookie }, redirect: 'manual' })
+    record('/inventory answers: a non-detailer is sent to /dashboard, as designed', [307, 308].includes(inv.status) && /\/dashboard/.test(inv.headers.get('location') ?? ''), `${inv.status} ${inv.headers.get('location')}`)
   } catch (e) {
     record('live checks ran', false, e instanceof Error ? e.message : String(e))
   }
