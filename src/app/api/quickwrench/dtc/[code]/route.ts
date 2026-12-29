@@ -7,7 +7,8 @@ import { generateDiagnostic } from '@/lib/gemini/client'
 // vehicle or the service manual - and a wheel fastener exact or the manual, never a range.
 import { LD_TORQUE_RULE, stripGenericTorque } from '@/lib/ld-torque-rule'
 // Dec 19, 2026: part numbers, cross-references and prices - the one shared wording.
-import { AI_PARTS_RULES, stripPartPrices, versionedCacheKey } from '@/lib/ai-parts-rules'
+import { AI_PARTS_RULES, stripPartPrices } from '@/lib/ai-parts-rules'
+import { lookupLibrary, countLibraryHit, libraryKeys, textKeySegment } from '@/lib/diagnostic-library'
 import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
 
 // Gemini + JSON parsing can take >10s; 60s prevents Vercel's default timeout kill.
@@ -139,9 +140,16 @@ const slug = (s: string) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').r
 // Dec 29, 2026: the prompt version (lib/ai-parts-rules) and the engine are in the key - the
 // engine is in the prompt, so one engine's answer is never served for another. Rows written
 // under the old key stay where they are; this key routes past them.
-function ldCacheKey(code: string, year: string, make: string, model: string, engine: string): string {
+// Dec 30, 2026: the tech's description ("display") is in the prompt too, so it is in the key:
+// one shop's description of the fault is never served to the next shop with the same code.
+// A lookup with no description keeps its key exactly. Long text is cut and hashed whole
+// (lib/diagnostic-library textKeySegment). This is the UNVERSIONED base key; libraryKeys
+// adds the version. api/quickwrench/diagnose builds the same key for a coded lookup, so the
+// two routes keep sharing one answer per code and vehicle.
+function ldBaseKey(code: string, year: string, make: string, model: string, engine: string, display: string): string {
   const engineKey = engine ? `-${slug(engine)}` : ''
-  return versionedCacheKey(`ld-${slug(code)}-${slug(year)}-${slug(make)}-${slug(model)}${engineKey}`)
+  const displayKey = display ? `-d-${textKeySegment(display, 40)}` : ''
+  return `ld-${slug(code)}-${slug(year)}-${slug(make)}-${slug(model)}${engineKey}${displayKey}`
 }
 
 export async function GET(req: NextRequest, { params }: RouteContext) {
@@ -163,29 +171,22 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
   const model   = (req.nextUrl.searchParams.get('model')   ?? '').trim()
   const engine  = (req.nextUrl.searchParams.get('engine')  ?? '').trim()
   const display = (req.nextUrl.searchParams.get('display') ?? '').trim()
-  const cacheKey    = ldCacheKey(normalized, year, make, model, engine)
+  const baseKey     = ldBaseKey(normalized, year, make, model, engine, display)
 
   // ── Cache read (RLS-scoped authenticated client; LD entries only) ──
-  const { data: cached } = await supabase
-    .from('hd_cached_diagnostics')
-    .select('result_html, citations')
-    .eq('cache_key', cacheKey)
-    .eq('suite', 'ld')
-    .maybeSingle()
+  // A corrected entry serves the human's answer; a rejected one is never served and never
+  // overwritten (blockWrite) - lib/diagnostic-library.
+  const pick = await lookupLibrary(supabase, baseKey, { suite: 'ld' })
 
-  if (cached?.result_html) {
+  if (pick.row && pick.html) {
     // Structured JSON cache hit — restore the object and return with no model call.
     // Legacy text entries (from the earlier text-cache build) won't parse as JSON;
     // fall through and regenerate so the entry self-heals to structured.
     try {
-      const parsed = normalizeStructured(JSON.parse(cached.result_html))
-      try {
-        await createServiceClient().rpc('increment_hd_cache_hit', { p_cache_key: cacheKey })
-      } catch (e) {
-        console.error('[dtc] cache hit increment failed', e)
-      }
+      const parsed = normalizeStructured(JSON.parse(pick.html))
+      await countLibraryHit(pick.row, 'dtc')
       return NextResponse.json({
-        result: { ...parsed, code: normalized, citations: cached.citations ?? [] },
+        result: { ...parsed, code: normalized, citations: pick.row.citations ?? [] },
         source: 'cache',
         cached: true,
       })
@@ -225,10 +226,14 @@ export async function GET(req: NextRequest, { params }: RouteContext) {
   // show a Repair Procedure section. Flush them so they regenerate with the new
   // schema:
   //   DELETE FROM public.hd_cached_diagnostics WHERE suite = 'ld';
-  if (source === 'gemini_web_search') {
+  if (source === 'gemini_web_search' && !pick.blockWrite) {
     try {
       const { error: cacheErr } = await createServiceClient().from('hd_cached_diagnostics').upsert({
-        cache_key:    cacheKey,
+        ...libraryKeys(baseKey),
+        vehicle_year:   year   || null,
+        vehicle_make:   make   || null,
+        vehicle_model:  model  || null,
+        vehicle_engine: engine || null,
         suite:        'ld',
         manufacturer: make || null,
         alarm_code:   normalized,

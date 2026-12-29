@@ -257,8 +257,17 @@ check('the version is p2 (p1 = every row written before Dec 29, 2026, with no ve
 check('versionedCacheKey appends it', versionedCacheKey('ld-p0420-2020-kia-telluride') === 'ld-p0420-2020-kia-telluride@p2')
 const cachers = files.filter(f => /from\('hd_cached_diagnostics'\)\s*\.upsert/.test(readFileSync(f, 'utf8').replace(/\r\n/g, '\n')))
 check(`the scan finds every route that writes the cache (${cachers.length})`, cachers.length >= 5, cachers.map(f => relative(ROOT, f).replace(/\\/g, '/')).join(', '))
-const unversioned = cachers.filter(f => !/const cacheKey\s*=\s*versionedCacheKey\(|return versionedCacheKey\(/.test(readFileSync(f, 'utf8')))
-check('every one keys it with versionedCacheKey', unversioned.length === 0, unversioned.map(f => relative(ROOT, f)).join(', '))
+// Dec 30, 2026: the version is added by lib/diagnostic-library libraryKeys (cache_key =
+// versionedCacheKey(base), plus base_key). Every writer spreads libraryKeys into its upsert
+// and never writes a bare cache_key, and libraryKeys itself must version the key.
+const libSrc = readFileSync(join(ROOT, 'src/lib/diagnostic-library.ts'), 'utf8')
+check('libraryKeys versions the key', /cache_key: versionedCacheKey\(baseKey\), base_key: baseKey/.test(libSrc))
+const unversioned = cachers.filter(f => {
+  const src = readFileSync(f, 'utf8').replace(/\r\n/g, '\n')
+  const upserts = src.split(/from\('hd_cached_diagnostics'\)\s*\.upsert\(\{/).slice(1).map(p => p.slice(0, p.indexOf('}, { onConflict')))
+  return upserts.length === 0 || upserts.some(u => !/\.\.\.libraryKeys\(baseKey\)/.test(u) || /^\s*cache_key:/m.test(u))
+})
+check('every one keys it with the prompt version (libraryKeys, no bare cache_key)', unversioned.length === 0, unversioned.map(f => relative(ROOT, f)).join(', '))
 for (const rel of ['src/app/api/quickwrench/dtc/[code]/route.ts', 'src/app/api/quickwrench/diagnose/route.ts']) {
   check(`${rel}: the LD key carries the engine`, /engineKey = engine \? `-\$\{slug\(engine\)\}` : ''/.test(readFileSync(join(ROOT, rel), 'utf8')))
 }

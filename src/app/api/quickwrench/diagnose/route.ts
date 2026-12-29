@@ -7,7 +7,8 @@ import { generateDiagnostic } from '@/lib/gemini/client'
 // vehicle or the service manual - and a wheel fastener exact or the manual, never a range.
 import { LD_TORQUE_RULE, stripGenericTorque } from '@/lib/ld-torque-rule'
 // Dec 19, 2026: part numbers, cross-references and prices - the one shared wording.
-import { AI_PARTS_RULES, stripPartPrices, versionedCacheKey } from '@/lib/ai-parts-rules'
+import { AI_PARTS_RULES, stripPartPrices } from '@/lib/ai-parts-rules'
+import { lookupLibrary, countLibraryHit, libraryKeys, textKeySegment } from '@/lib/diagnostic-library'
 import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
 
 // Gemini + JSON parsing can take >10s; 60s prevents Vercel's default timeout kill.
@@ -164,27 +165,27 @@ export async function POST(req: NextRequest) {
   // The engine is in the prompt, so an answer for one engine - including one that says the
   // engine entered does not exist - must never be served for another. Rows written under
   // the old key stay where they are; this key routes past them.
+  // Dec 30, 2026: a coded lookup keys the description (it is in the code prompt) exactly as
+  // api/quickwrench/dtc/[code] does, so the two still share one answer. A symptom key used
+  // the first 40 characters only, so two descriptions that began alike shared an answer;
+  // text longer than 40 now carries a hash of the whole (textKeySegment). Text that fits
+  // keeps its key exactly. This is the UNVERSIONED base key; libraryKeys adds the version.
   const engineKey = engine ? `-${slug(engine)}` : ''
-  const cacheKey = versionedCacheKey(isCodeMode
-    ? `ld-${slug(rawCode)}-${slug(year)}-${slug(make)}-${slug(model)}${engineKey}`
-    : `ld-symptom-${slug(issueText).slice(0, 40)}-${slug(year)}-${slug(make)}-${slug(model)}${engineKey}`)
+  const displayKey = display ? `-d-${textKeySegment(display, 40)}` : ''
+  const baseKey = isCodeMode
+    ? `ld-${slug(rawCode)}-${slug(year)}-${slug(make)}-${slug(model)}${engineKey}${displayKey}`
+    : `ld-symptom-${textKeySegment(issueText, 40)}-${slug(year)}-${slug(make)}-${slug(model)}${engineKey}`
 
-  // ── Cache read ──
-  const { data: cached } = await supabase
-    .from('hd_cached_diagnostics')
-    .select('result_html, citations')
-    .eq('cache_key', cacheKey)
-    .eq('suite', 'ld')
-    .maybeSingle()
+  // ── Cache read ── a corrected entry serves the human's answer; a rejected one is never
+  // served and never overwritten (blockWrite) - lib/diagnostic-library.
+  const pick = await lookupLibrary(supabase, baseKey, { suite: 'ld' })
 
-  if (cached?.result_html) {
+  if (pick.row && pick.html) {
     try {
-      const parsed = normalizeStructured(JSON.parse(cached.result_html))
-      try { await createServiceClient().rpc('increment_hd_cache_hit', { p_cache_key: cacheKey }) } catch (e) {
-        console.error('[diagnose] cache hit increment failed', e)
-      }
+      const parsed = normalizeStructured(JSON.parse(pick.html))
+      await countLibraryHit(pick.row, 'diagnose')
       return NextResponse.json({
-        result: { ...parsed, code: isCodeMode ? rawCode : (parsed.code || 'NO-CODE'), citations: cached.citations ?? [] },
+        result: { ...parsed, code: isCodeMode ? rawCode : (parsed.code || 'NO-CODE'), citations: pick.row.citations ?? [] },
         source: 'cache',
         cached: true,
       })
@@ -220,10 +221,14 @@ export async function POST(req: NextRequest) {
   structured.code = isCodeMode ? rawCode : 'NO-CODE'
 
   // ── Cache write — only genuine Gemini results ──
-  if (source === 'gemini_web_search') {
+  if (source === 'gemini_web_search' && !pick.blockWrite) {
     try {
       const { error: cacheErr } = await createServiceClient().from('hd_cached_diagnostics').upsert({
-        cache_key:    cacheKey,
+        ...libraryKeys(baseKey),
+        vehicle_year:   year   || null,
+        vehicle_make:   make   || null,
+        vehicle_model:  model  || null,
+        vehicle_engine: engine || null,
         suite:        'ld',
         manufacturer: make || null,
         alarm_code:   isCodeMode ? rawCode : 'NO-CODE',
