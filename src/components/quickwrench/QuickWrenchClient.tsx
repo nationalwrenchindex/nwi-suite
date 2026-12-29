@@ -1482,6 +1482,7 @@ export function QuoteTab({
   onLaborDescChange,
   onPartCostChange,
   onPartPriceChange,
+  onPartQtyChange,
   onRemoveJob,
   initialLaborRate,
   initialMarkupPct,
@@ -1504,6 +1505,8 @@ export function QuoteTab({
   onLaborDescChange:     (key: string, desc: string) => void
   onPartCostChange:      (id: string, cost: number) => void
   onPartPriceChange:     (id: string, price: number) => void
+  /** The line's quantity - seeded from what the parts list says, the tech's to change. */
+  onPartQtyChange?:      (id: string, qty: number) => void
   onRemoveJob:           (job: SelectedJob) => void
   /** The shop's defaults (lib/document-defaults), or a loaded quote's own rates. */
   initialLaborRate:      number
@@ -1915,6 +1918,22 @@ export function QuoteTab({
                           <span className="text-white/70 text-xs break-words min-w-0 flex-1" title={p.name}>{p.qty > 1 ? `${p.qty}× ` : ''}{shortPartLabel(p.name)}</span>
                           <span className="text-white/60 text-xs whitespace-nowrap">{fmt(custPrice * p.qty)}</span>
                         </div>
+                        {onPartQtyChange && (
+                          <div className="flex items-center gap-2 mb-1">
+                            <label className="text-white/30 text-[10px] w-28 flex-shrink-0">Qty</label>
+                            <span className="text-white/30 text-xs invisible">$</span>
+                            {/* Seeded from the parts list ("Qty 6" -> 6), never locked: the line
+                                total is this times the price, and the tech changes it here. */}
+                            <input
+                              type="number" min={0.01} step="any" data-testid="qw-quote-part-qty"
+                              defaultValue={p.qty}
+                              onChange={e => { const n = Number(e.target.value); if (Number.isFinite(n) && n > 0) onPartQtyChange(p.id, n) }}
+                              onBlur={e => { const n = Number(e.target.value); if (!(Number.isFinite(n) && n > 0)) e.target.value = String(p.qty) }}
+                              className="text-right text-xs text-white rounded px-1.5 py-1 outline-none"
+                              style={{ width: 90, background: '#1a1a2e', border: '1px solid rgba(255,255,255,0.15)' }}
+                            />
+                          </div>
+                        )}
                         <div className="flex items-center gap-2">
                           <label className="text-white/30 text-[10px] w-28 flex-shrink-0">Cost (from store)</label>
                           <span className="text-white/30 text-xs">$</span>
@@ -2713,6 +2732,9 @@ export default function QuickWrenchClient({
             onLaborDescChange={(key, desc) => setLaborDescOverrides(prev => ({ ...prev, [key]: desc }))}
             onPartCostChange={(id, cost) => setPartCosts(prev => ({ ...prev, [id]: cost }))}
             onPartPriceChange={(id, price) => setPartPriceOverrides(prev => ({ ...prev, [id]: price }))}
+            onPartQtyChange={(id, qty) => setPartsByJob(prev => Object.fromEntries(
+              Object.entries(prev).map(([k, ps]) => [k, ps.map(p => p.id === id ? { ...p, qty } : p)]),
+            ))}
             onRemoveJob={handleJobToggle}
             initialLaborRate={quoteDefaults?.laborRate ?? defaultLaborRate}
             initialMarkupPct={quoteDefaults?.markupPct ?? defaultMarkupPct}

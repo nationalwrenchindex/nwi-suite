@@ -4,6 +4,44 @@
 
 import type { PartWithSuppliers, Supplier, TechGuidePart } from '@/types/quickwrench'
 
+// ── The quantity a parts line states (Dec 30, 2026) ───────────────────────────────
+//
+// Brock: "if the parts list says 6 needed, then when it goes to quote it should say 6
+// times the parts price when tech enters the part price it should multiply it by 6, no
+// questions." The AI writes the quantity INTO the string, in two shapes:
+//   leading   "6 x Spark plug tube seals"                                (tech guide form)
+//   trailing  "Spark Plug Tube Seals Set (...) — verify ... — Qty 6"     (diagnosis form)
+//             also "Qty: 6", "quantity 6", "(Qty 2)", "... x6"
+// A string that states none is 1 - never 0, and the line is never dropped. The quantity
+// is taken out of the name. "quantity 1 set" / "Qty: 1 kit" is 1: the number is how many
+// SETS, and a set is never multiplied by what is in it or by the banks it covers -
+// "Gaskets (Set of 6)" carries no quantity at all, so it is 1. The tech owns the figure
+// afterwards: it seeds the line's quantity and he changes it there.
+
+const LEADING_QTY  = /^\s*(\d+(?:\.\d+)?)\s*[x×]\s+/i
+const TRAILING_X   = /\s+[x×]\s*(\d+(?:\.\d+)?)\s*$/i
+// The separator before it goes with it: "— Qty 6", " - quantity 1 set", ", Qty: 2", "(Qty 2)".
+const QTY_SEGMENT  = /\s*(?:[—–-]\s*|,\s*)?\(?\s*\b(?:qty|quantity)\b\s*[:.#]?\s*(\d+(?:\.\d+)?)(?:\s*(?:sets?|kits?|pairs?|pcs?|pieces?|tubes?|each|ea)\b\.?)?\s*\)?/i
+
+/** A part string's own quantity (1 when it states none) and its name without it. Pure. */
+export function parsePartQty(text: string): { name: string; qty: number } {
+  let name = String(text ?? '')
+  let found: number | null = null
+  const take = (re: RegExp) => {
+    const m = name.match(re)
+    if (!m) return
+    if (found === null) found = Number(m[1])
+    name = name.replace(re, ' ')
+  }
+  take(LEADING_QTY)
+  take(QTY_SEGMENT)
+  take(TRAILING_X)
+  name = name.replace(/\s{2,}/g, ' ').replace(/\s*[—–-]\s*$/, '').replace(/^\s*[—–-]\s*/, '').trim()
+  const n = found as number | null
+  const qty = n !== null && Number.isFinite(n) && n > 0 && n < 1000 ? n : 1
+  return { name: name || String(text ?? '').trim(), qty }
+}
+
 // A generated part name can carry a generated part number ("... - OEM Part# 12345")
 // or a price ("($45.99)"). Neither has a source behind it, so neither is shown: the
 // parts list is names and quantities only. No QuickWrench parts source supplies a
@@ -28,8 +66,11 @@ export function partNameOnly(full: string): string {
 // sent. The Quote screen prices a part only from the Cost the tech types.
 export function enrichParts(raw: Array<TechGuidePart | string>, scope = ''): PartWithSuppliers[] {
   return raw.map((part, i) => {
-    const name = partNameOnly(typeof part === 'string' ? part : part.name)
-    const qty  = typeof part === 'string' ? 1    : (part.qty       ?? 1)
+    // The quantity the AI stated - the object's own qty, else what the string says.
+    const parsed = parsePartQty(typeof part === 'string' ? part : part.name)
+    const name = partNameOnly(parsed.name)
+    const own  = typeof part === 'string' ? null : Number(part.qty)
+    const qty  = own !== null && Number.isFinite(own) && own > 0 ? own : parsed.qty
     return {
       name,
       part_number_hint:  '',

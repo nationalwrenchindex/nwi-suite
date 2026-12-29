@@ -12,6 +12,9 @@ import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
 import { AI_PARTS_RULES, stripPartPrices, versionedCacheKey } from '@/lib/ai-parts-rules'
 // Dec 19, 2026: torque only - the published figure or the service manual (Brock's wording).
 import { HD_TORQUE_RULE, stripWheelTorqueRanges } from '@/lib/hd/torque-rule'
+// Dec 30, 2026 (Brock): a torque figure the model was not given prints as the service
+// manual, LD's words. Brock's own figures in SYSTEM_PROMPT are given, so they survive.
+import { stripUnsourcedTorque } from '@/lib/hd/torque-sourced'
 import { cleanTypedJob } from '@/lib/hd/typed-job'
 import { typedJobDirective, typedJobSearchDirective, TYPED_JOB_FORMAT_NOTE } from '@/lib/hd/typed-job-prompts'
 import { type TKSeverity, type TKAlarmEntry, TK_ALARM_CODES, TK_DSR_ALARM_CODES, TK_DISCLAIMER, CARRIER_ALARM_CODES, CARRIER_PRETRIP_CODES } from '@/lib/hd/alarm-codes'
@@ -1174,7 +1177,7 @@ export async function POST(req: NextRequest) {
       }
       if (!analysis) throw new Error('No analysis produced')
       // The same parts rules on the way out as every other HD answer (lib/ai-parts-rules).
-      return NextResponse.json({ analysis: stripPartPrices(stripWheelTorqueRanges(filterCrossReferences(analysis).text)), tk_sources: [], alarm_pattern: null, disclaimer: null })
+      return NextResponse.json({ analysis: stripPartPrices(stripUnsourcedTorque(filterCrossReferences(analysis).text, [ELECTRICAL_SYSTEM_PROMPT, userPrompt])), tk_sources: [], alarm_pattern: null, disclaimer: null })
     } catch (err) {
       console.error('[hd/quickwrench] Electrical AI call failed', err)
       return NextResponse.json({
@@ -1242,7 +1245,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'That job could not be answered right now. Try again.' }, { status: 502 })
     }
     return NextResponse.json({
-      analysis:      stripPartPrices(stripWheelTorqueRanges(filterCrossReferences(jobText).text)),
+      analysis:      stripPartPrices(stripUnsourcedTorque(filterCrossReferences(jobText).text, [typedJobSearchDirective('reefer'), SYSTEM_PROMPT, jobPrompt])),
       job:           typedJob,
       equipment:     'reefer',
       tk_sources:    [],
@@ -1343,6 +1346,14 @@ export async function POST(req: NextRequest) {
     : `reefer-${manufacturer}-${primaryAlarm}`) + displaySlug)
   const cacheSource  = unitModel ? 'ai_web_search' : 'ai_web_search_nomodel'
 
+  // What the model is given for this question - Brock's figures in SYSTEM_PROMPT, the
+  // alarm sources in the user turn. A torque figure from anywhere else is not printed.
+  const givenToModel = [WEB_SEARCH_DIRECTIVE, SYSTEM_PROMPT, buildUserPrompt({
+    manufacturer, model, unitType, allCodes,
+    symptom, serialNumber: body.serialNumber, displayMessage,
+    alarmSources, alarmPattern,
+  })]
+
   if (cacheable) {
     const { data: cached } = await supabase
       .from('hd_cached_diagnostics')
@@ -1363,7 +1374,7 @@ export async function POST(req: NextRequest) {
         : alarmSources.length > 0 ? 'verified' : 'ai'
       return NextResponse.json({
         // The cross-reference rule, on a cached answer that may predate it.
-        analysis:      stripPartPrices(stripWheelTorqueRanges(filterCrossReferences(cached.result_html).text)),
+        analysis:      stripPartPrices(stripUnsourcedTorque(filterCrossReferences(cached.result_html).text, givenToModel)),
         tk_sources:    responseSources,
         alarm_pattern: alarmPattern,
         disclaimer,
@@ -1472,7 +1483,8 @@ export async function POST(req: NextRequest) {
     analysis   = buildVerifiedAnalysis(verifiedEntry)
     codeStatus = 'verified'
   } else if (aiUsable) {
-    analysis   = aiText
+    // Model output only: a verified row and the parts reference are reviewed data.
+    analysis   = stripUnsourcedTorque(aiText, givenToModel)
     codeStatus = (alarmSources.length > 0 || verifiedEntry) ? 'verified' : 'ai'
   } else {
     analysis   = verifiedEntry ? buildVerifiedAnalysis(verifiedEntry) : FALLBACK_ANALYSIS
