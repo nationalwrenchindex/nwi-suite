@@ -9,7 +9,8 @@ import { rangeMidpoint, toTenthHour, type LaborEstimate } from '@/lib/labor-esti
 import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
 // The shared parts wording (Dec 19, 2026). This prompt keeps its stricter "no part number at
 // all" - its JSON carries a name and a quantity only.
-import { CROSS_REFERENCE_RULE, NO_PRICE_RULE } from '@/lib/ai-parts-rules'
+// Dec 29, 2026: no number is fine here, a missing PART is not - COMPLETE_JOB_RULE applies.
+import { COMPLETE_JOB_RULE, CROSS_REFERENCE_RULE, NO_PRICE_RULE } from '@/lib/ai-parts-rules'
 
 // The LD tech-guide prompt. Exported so scripts/verify-ld-torque-rule.ts reads exactly
 // what is sent. Dec 14, 2026: the generic lug-nut torque ranges are GONE (they taught
@@ -25,9 +26,14 @@ Schema (all fields required):
 
 THE JOB may be a named repair, or the technician's own words for what they are doing or what the customer reported. If it describes a symptom, a complaint or something to diagnose, "kind" is "diagnostic" and the steps are the diagnostic procedure in the order a tech performs it, with the readings to expect. Otherwise "kind" is "repair" and the steps are the repair procedure.
 
-LABOR: "hours_low" and "hours_high" are the realistic labor time range, in hours, for a mobile mechanic doing this job on this vehicle. Equal when you would give one figure. HOURS ONLY - never a labor rate, a price, a cost or any dollar amount anywhere in the answer. The shop prices the hours itself.
+LABOR: "hours_low" and "hours_high" are the realistic labor time range, in hours, for a mobile mechanic doing this job on this vehicle - the whole job, including the teardown to reach the part and the reassembly, not only the replacement. Equal when you would give one figure. HOURS ONLY - never a labor rate, a price, a cost or any dollar amount anywhere in the answer. The shop prices the hours itself.
 
 PARTS: give ONLY each part's plain name and quantity. Do NOT include any price, cost or dollar amount, and do NOT write a part number - never invent one. The technician enters every cost and number from their own supplier.
+No part number is fine; a missing PART is not. "parts" names EVERY part the job puts in - replaced, single-use and access, as THE WHOLE JOB below says - and a part that is not the failed one carries its reason in its name, e.g. {"name":"Exhaust front pipe flange gasket - the pipe comes off to reach the starter","qty":1}. "qty" is what the steps use. A repair with an empty "parts" is honest only when you do not know what the job involves.
+"steps" begin with the access path - what comes off first, in order - and end with putting it back.
+"warning": when the vehicle and engine given do not agree, the warning says so and says to confirm the engine by VIN before ordering; otherwise the most important safety point.
+
+${COMPLETE_JOB_RULE}
 
 ${CROSS_REFERENCE_RULE}
 
@@ -35,7 +41,7 @@ ${NO_PRICE_RULE}
 
 ${LD_TORQUE_RULE}
 
-Limits: max 3 torque, max 8 steps, max 3 tools, 1 warning sentence, max 4 parts. Be concise.
+Limits: max 3 torque, max 14 steps, max 3 tools, at most 2 warning sentences. List every part the job needs - never cut a needed part to keep the list short. Be concise.
 
 TIRE SERVICE KNOWLEDGE:
 - Tire size format: P265/70R17 → P=passenger, 265=width in mm, 70=aspect ratio % (sidewall height), R=radial, 17=rim diameter in inches. LT prefix = light truck. No prefix = Euro metric.

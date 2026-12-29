@@ -31,9 +31,9 @@ export function typedJobDirective(equipment: HdEquipment, job: string): string {
   return `TYPED JOB - THE TECHNICIAN IS PERFORMING THIS JOB, NOT ASKING FOR A DIAGNOSIS:
 Equipment: ${EQUIPMENT_LABEL[equipment]}
 Job: "${job}"
-Answer with the same section headers as always. Under COMMON FIX give the repair procedure for THIS job on THIS equipment, one numbered step per line, in the order the tech performs it. Under DIAGNOSTIC STEPS give only the checks that confirm the job is needed and that verify the repair afterwards. Every safety rule in your instructions applies to this job exactly as it does to a diagnosis.
-Parts: never invent a part number. A cross-reference is a number issued by the company that MANUFACTURES the part; a reseller, retailer or marketplace SKU is never a cross-reference and is never printed.
-Labor: end with your usual labor lines, giving the time for THIS job on THIS equipment as a range of hours (low-high). Hours only - never a dollar amount, a labor rate or a price.`
+Answer with the same section headers as always. Under COMMON FIX give the repair procedure for THIS job on THIS equipment, one numbered step per line, in the order the tech performs it, starting with what comes off to reach the part and ending with putting it back. Under DIAGNOSTIC STEPS give only the checks that confirm the job is needed and that verify the repair afterwards. Every safety rule in your instructions applies to this job exactly as it does to a diagnosis.
+Parts: never invent a part number. Under PARTS NEEDED list EVERY part the job puts in - replaced, single-use and access, each with its reason and the quantity the procedure uses (see THE WHOLE JOB in your instructions); a part with no number is still listed. A cross-reference is a number issued by the company that MANUFACTURES the part; a reseller, retailer or marketplace SKU is never a cross-reference and is never printed.
+Labor: end with your usual labor lines, giving the time for THIS job on THIS equipment as a range of hours (low-high), covering the teardown and reassembly as well as the replacement. Hours only - never a dollar amount, a labor rate or a price.`
 }
 
 /** A formatter note for a typed job: keep the procedure as steps and the labor lines intact. */

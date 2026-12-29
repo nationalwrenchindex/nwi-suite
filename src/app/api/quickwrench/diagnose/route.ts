@@ -7,7 +7,7 @@ import { generateDiagnostic } from '@/lib/gemini/client'
 // vehicle or the service manual - and a wheel fastener exact or the manual, never a range.
 import { LD_TORQUE_RULE, stripGenericTorque } from '@/lib/ld-torque-rule'
 // Dec 19, 2026: part numbers, cross-references and prices - the one shared wording.
-import { AI_PARTS_RULES, stripPartPrices } from '@/lib/ai-parts-rules'
+import { AI_PARTS_RULES, stripPartPrices, versionedCacheKey } from '@/lib/ai-parts-rules'
 import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
 
 // Gemini + JSON parsing can take >10s; 60s prevents Vercel's default timeout kill.
@@ -30,11 +30,11 @@ Return a JSON object with these exact fields:
 - common_causes: array of cause strings, vehicle-specific, ordered by field frequency
 - related_codes: array of related DTC code strings
 - diagnostic_order: array of diagnostic step strings with exact specs (voltages, resistances, sensor ranges)
-- repair_steps: array of step-by-step repair procedure strings in the order a tech would perform them (remove, replace, torque, install) with torque specs ONLY as the manufacturer's published figure or range for THIS vehicle - a wheel fastener exact only (see TORQUE SPECS below), per-step special tools, per-step safety notes, the manufacturer's part numbers when you have them (never invented - see PART NUMBERS below), and whether the engine must be cold/warm/off
-- suggested_repair: field-realistic repair recommendation
-- parts_needed: array of the parts this repair needs. An empty array is a valid answer when you do not know them. Format each as 'Part Name — OEM Part# XXXXX' when you have the manufacturer's number, otherwise 'Part Name — verify part number with VIN at dealer'. No price and no aftermarket number (see PART NUMBERS and NO PRICES below)
+- repair_steps: array of step-by-step repair procedure strings in the order a tech would perform them (remove, replace, torque, install) with torque specs ONLY as the manufacturer's published figure or range for THIS vehicle - a wheel fastener exact only (see TORQUE SPECS below), per-step special tools, per-step safety notes, the manufacturer's part numbers when you have them (never invented - see PART NUMBERS below), and whether the engine must be cold/warm/off. The first steps are the access path - what comes off first, in order, to reach the part - and the last steps put each piece back (see THE WHOLE JOB below)
+- suggested_repair: field-realistic repair recommendation. When the engine or details entered do not exist or do not agree for this year, make and model, it STARTS by saying so, names the engine this vehicle came with if you know it, and says to confirm the engine by VIN before ordering (see CHECK THE VEHICLE below)
+- parts_needed: array of EVERY part this repair puts in, not only the failed one: the part being replaced, every single-use part it disturbs (gaskets, seals, O-rings, crush washers, torque-to-yield fasteners, sealant where the manufacturer specifies it), and the parts for putting back whatever comes off to reach it (see THE WHOLE JOB below). Never leave a part out because you do not have its number. An empty array is honest ONLY when you do not know what the repair involves at all. Format each as 'Part Name (why it is on the list, when it is not the failed part) — OEM Part# XXXXX — Qty N' when you have the manufacturer's number, otherwise 'Part Name (why) — verify part number with VIN at dealer — Qty N'. The quantity is what repair_steps use; a part that differs side to side or bank to bank is one entry per side. Every part repair_steps say to install or replace is in this array. No price and no aftermarket number (see PART NUMBERS and NO PRICES below)
 - special_tools: string listing tools needed or 'None beyond standard hand tools and multimeter'
-- labor_estimate: string with mobile field time estimate
+- labor_estimate: string with mobile field time estimate for the whole job - the teardown to reach the part, the replacement and the reassembly, not only the replacement
 - safety_warnings: string with any safety precautions
 
 TECHNICAL SPECIFICITY — MANDATORY:
@@ -160,9 +160,14 @@ export async function POST(req: NextRequest) {
   }
 
   const isCodeMode = hasValidCode
-  const cacheKey = isCodeMode
-    ? `ld-${slug(rawCode)}-${slug(year)}-${slug(make)}-${slug(model)}`
-    : `ld-symptom-${slug(issueText).slice(0, 40)}-${slug(year)}-${slug(make)}-${slug(model)}`
+  // Dec 29, 2026: the prompt version (lib/ai-parts-rules) and the engine are in the key.
+  // The engine is in the prompt, so an answer for one engine - including one that says the
+  // engine entered does not exist - must never be served for another. Rows written under
+  // the old key stay where they are; this key routes past them.
+  const engineKey = engine ? `-${slug(engine)}` : ''
+  const cacheKey = versionedCacheKey(isCodeMode
+    ? `ld-${slug(rawCode)}-${slug(year)}-${slug(make)}-${slug(model)}${engineKey}`
+    : `ld-symptom-${slug(issueText).slice(0, 40)}-${slug(year)}-${slug(make)}-${slug(model)}${engineKey}`)
 
   // ── Cache read ──
   const { data: cached } = await supabase
