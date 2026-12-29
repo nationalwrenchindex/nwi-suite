@@ -124,6 +124,7 @@ const answerWith = (parts: string[]) => `ALARM MEANING:\nx\n\nPARTS NEEDED:\n${p
 
   const woIds: string[] = []
   let browser: any = null
+  let pageRef: any = null
   try {
     const session = await openSession(OWNER)
     const api = (method: string, path: string, body?: unknown) => fetch(`${BASE}${path}`, {
@@ -169,13 +170,28 @@ const answerWith = (parts: string[]) => `ALARM MEANING:\nx\n\nPARTS NEEDED:\n${p
 
     browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox'] })
     const page = await browser.newPage()
+    pageRef = page
+    // tsx names the functions it compiles with an __name helper that does not exist in the page.
+    await page.evaluateOnNewDocument('window.__name = function (f) { return f }')
     const host = new URL(BASE).hostname
     await page.setCookie(...session.cookie.split('; ').map((c: string) => {
       const i = c.indexOf('='); return { name: c.slice(0, i), value: c.slice(i + 1), domain: host, path: '/', secure: true }
     }))
 
-    const handOff = async (button: string, landing: RegExp) => {
+    // A step that lands while the page is still navigating is retried, never skipped.
+    const retry = async <T>(fn: () => Promise<T>): Promise<T> => {
+      for (let i = 0; ; i++) {
+        try { return await fn() } catch (e) {
+          if (i >= 4 || !/context was destroyed|detached|navigat/i.test((e as Error).message)) throw e
+          await new Promise(r => setTimeout(r, 1500))
+        }
+      }
+    }
+    const handOff = async (button: string, landing: RegExp) => retry(async () => {
       await page.goto(`${BASE}/hd/quickwrench`, { waitUntil: 'networkidle2' })
+      // The page reloads itself a few times as it opens; let it settle before writing to it.
+      await new Promise(r => setTimeout(r, 6000))
+      await page.waitForFunction(() => /quickwrench|reefer diagnostics/i.test(document.body.innerText), { timeout: 30000 })
       await page.evaluate((a: string) => {
         localStorage.removeItem('hd_last_quickwrench_result_dismissed')
         localStorage.removeItem('hd_guided_diagnostic_prefill')
@@ -184,6 +200,9 @@ const answerWith = (parts: string[]) => `ALARM MEANING:\nx\n\nPARTS NEEDED:\n${p
         }))
       }, analysis)
       await page.reload({ waitUntil: 'networkidle2' })
+      await new Promise(r => setTimeout(r, 6000))
+      // Printed in capitals (CSS), which innerText keeps.
+      await page.waitForFunction(() => /Resume last diagnostic/i.test(document.body.innerText), { timeout: 30000 })
       const clickText = async (re: RegExp) => page.evaluate((src: string) => {
         const r = new RegExp(src, 'i')
         const b = Array.from(document.querySelectorAll('button')).find(el => r.test(el.textContent ?? '') && (el as HTMLElement).offsetParent !== null) as HTMLElement | undefined
@@ -195,7 +214,7 @@ const answerWith = (parts: string[]) => `ALARM MEANING:\nx\n\nPARTS NEEDED:\n${p
       await page.waitForFunction((src: string) => new RegExp(src).test(location.pathname), { timeout: 30000 }, landing.source).catch(() => null)
       await page.waitForFunction(() => /Upper intake manifold gasket set/.test(document.body.innerText), { timeout: 30000 }).catch(() => null)
       return { resumed, pushed, path: await page.evaluate(() => location.pathname), text: await page.evaluate(() => document.body.innerText) as string }
-    }
+    })
 
     const q = await handOff('Create Quote', /\/hd\/quotes\/new/)
     check('QuickWrench: the saved answer restores and Create Quote opens a new quote', q.resumed && q.pushed && /\/hd\/quotes\/new/.test(q.path), JSON.stringify({ resumed: q.resumed, pushed: q.pushed, path: q.path }))
@@ -204,31 +223,32 @@ const answerWith = (parts: string[]) => `ALARM MEANING:\nx\n\nPARTS NEEDED:\n${p
     check('quote: the single-use part arrives with its reason and quantity 6',
       q.text.includes('Spark plug tube seals (single-use, replaced whenever the valve cover comes off)') && /\b6×/.test(q.text))
     check('quote: the sensor (41-9311) arrives once, though the answer lists it twice', count(q.text, 'Thermo King Engine RPM Sensor') === 1 && !q.text.includes('RPM sensor 41-9311'), `sensor x${count(q.text, 'Thermo King Engine RPM Sensor')}`)
-    check('quote: the labor line still arrives', /HD Diagnostic & Repair/.test(q.text))
+    // The labor line's description is an input box, so it is read from the input, not the page text.
+    const laborBoxes = await page.evaluate(() => (Array.from(document.querySelectorAll('input[aria-label="Labor description"]')) as HTMLInputElement[]).map(i => i.value))
+    check('quote: the labor line still arrives', laborBoxes.some((v: string) => /HD Diagnostic & Repair/.test(v)), JSON.stringify(laborBoxes))
     const priceButtons = await page.$$('[data-testid="hd-quote-part-edit"]')
     check('quote: every part line has a Price control (4 parts)', priceButtons.length === 4, String(priceButtons.length))
 
     // Price the Qty 6 line: $5.40 cost, 0% markup -> $32.40.
-    const sealIdx = await page.evaluate(() => Array.from(document.querySelectorAll('[data-testid="hd-quote-part-edit"]'))
-      .findIndex(b => /Spark plug tube seals/.test(b.parentElement?.textContent ?? '')))
+    // Plain script text from here: nothing tsx compiled is sent to the page.
+    const ROOT = "Array.from(document.querySelectorAll('h3')).find(function (h) { return /EDIT PARTS LINE/.test(h.textContent || '') })"
+    const sealIdx = await page.evaluate("Array.from(document.querySelectorAll('[data-testid=\"hd-quote-part-edit\"]')).findIndex(function (b) { return /Spark plug tube seals/.test((b.parentElement && b.parentElement.textContent) || '') })") as number
     if (sealIdx >= 0) {
-      await priceButtons[sealIdx].click()
-      await page.waitForFunction(() => /EDIT PARTS LINE/.test(document.body.innerText), { timeout: 10000 }).catch(() => null)
-      const qtyShown = await page.evaluate(() => {
-        const root = Array.from(document.querySelectorAll('h3')).find(h => /EDIT PARTS LINE/.test(h.textContent ?? ''))?.parentElement
-        return root ? (Array.from(root.querySelectorAll('input[type="number"][min="1"]')) as HTMLInputElement[]).map(i => i.value) : []
-      })
+      // A plain DOM click: ElementHandle.click runs puppeteer's own code in a world tsx's helper never reaches.
+      await page.evaluate(`(function () { var b = document.querySelectorAll('[data-testid="hd-quote-part-edit"]')[${sealIdx}]; if (b) b.click() })()`)
+      await page.waitForFunction("/EDIT PARTS LINE/.test(document.body.innerText)", { timeout: 10000 }).catch(() => null)
+      const qtyShown = await page.evaluate(`(function () { var h = ${ROOT}; var root = h && h.parentElement; return root ? Array.from(root.querySelectorAll('input[type="number"][min="1"]')).map(function (i) { return i.value }) : [] })()`) as string[]
       check('quote: Price opens the parts form on that line, quantity 6', qtyShown.includes('6'), JSON.stringify(qtyShown))
-      await page.evaluate(() => {
-        const set = (el: HTMLInputElement, v: string) => { const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!; d.set!.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })) }
-        const root = Array.from(document.querySelectorAll('h3')).find(h => /EDIT PARTS LINE/.test(h.textContent ?? ''))?.parentElement
-        const nums = (root ? Array.from(root.querySelectorAll('input[type="number"]')) : []) as HTMLInputElement[]
-        const cost = nums.find(i => i.getAttribute('step') === '0.01'); const markup = nums.find(i => i.getAttribute('step') === '1')
-        if (cost) set(cost, '5.40'); if (markup) set(markup, '0')
-      })
-      await page.evaluate(() => { const b = Array.from(document.querySelectorAll('button')).find(el => /^Save Line$/.test(el.textContent ?? '')) as HTMLElement | undefined; b?.click() })
+      await page.evaluate(`(function () {
+        var h = ${ROOT}; var root = h && h.parentElement; if (!root) return
+        var nums = Array.from(root.querySelectorAll('input[type="number"]'))
+        var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+        var pairs = [[nums.find(function (i) { return i.getAttribute('step') === '0.01' }), '5.40'], [nums.find(function (i) { return i.getAttribute('step') === '1' }), '0']]
+        pairs.forEach(function (p) { if (!p[0]) return; setter.call(p[0], p[1]); p[0].dispatchEvent(new Event('input', { bubbles: true })) })
+      })()`)
+      await page.evaluate("(function () { var b = Array.from(document.querySelectorAll('button')).find(function (el) { return /^Save Line$/.test(el.textContent || '') }); if (b) b.click() })()")
       await new Promise(r => setTimeout(r, 800))
-      const after = await page.evaluate(() => document.body.innerText) as string
+      const after = await page.evaluate('document.body.innerText') as string
       check('quote: priced at $5.40, the Qty 6 line totals $32.40, still one line, still with its reason',
         after.includes('$32.40') && count(after, 'Spark plug tube seals') === 1 && after.includes('single-use, replaced whenever'))
     } else check('quote: Price opens the parts form on the Qty 6 line', false, 'no Price control on that line')
@@ -242,7 +262,9 @@ const answerWith = (parts: string[]) => `ALARM MEANING:\nx\n\nPARTS NEEDED:\n${p
     const drafts = await rest<{ id: string }>(`hd_quotes?select=id&user_id=eq.${OWNER}&created_at=gte.${new Date(Date.now() - 15 * 60_000).toISOString()}&complaint=like.*Precedent S-610M*`)
     check('nothing was saved: no quote draft was written by the browser check', drafts.length === 0, String(drafts.length))
   } catch (e) {
-    if ((e as Error).message !== 'no puppeteer') check('the run completed', false, e instanceof Error ? e.message : String(e))
+    let where = ''
+    try { if (pageRef) where = ` at ${await pageRef.evaluate(() => location.pathname)}: ${String(await pageRef.evaluate(() => document.body.innerText)).replace(/\s+/g, ' ').slice(0, 300)}` } catch { /* the page itself is gone */ }
+    if ((e as Error).message !== 'no puppeteer') check('the run completed', false, (e instanceof Error ? e.message : String(e)) + where + (process.env.DEBUG_STACK ? '\n' + (e as Error).stack : ''))
   } finally {
     if (browser) await browser.close().catch(() => null)
     for (const id of woIds) {
