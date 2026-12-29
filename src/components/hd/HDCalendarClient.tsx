@@ -121,7 +121,11 @@ export default function HDCalendarClient() {
   const [unitNoticeKey, setUnitNoticeKey] = useState<string | null>(null)
   // A QuickWrench "Create Work Order" push carries its labor estimate. Those lines go
   // onto the work order once it is booked, so they are not retyped on the job.
-  const [handoffLabor, setHandoffLabor] = useState<{ lines: Array<{ description: string; hours: number }>; rate: number | null } | null>(null)
+  // The QuickWrench hand-off's lines, added to the work order once it is booked: labor, and
+  // (Dec 30, 2026) the answer's parts (lib/hd/handoff-parts) - quantity and reason carried,
+  // cost and price left for the tech to fill.
+  type HandoffPart = { description: string; part_number: string; quantity: number }
+  const [handoffLabor, setHandoffLabor] = useState<{ lines: Array<{ description: string; hours: number }>; parts: HandoffPart[]; rate: number | null } | null>(null)
   const [handoffNote,  setHandoffNote]  = useState('')
   // The readings QuickWrench took (hours on a reefer, odometer on a truck), recorded on
   // the work order when it is booked - the same as the quote push carries them.
@@ -199,20 +203,31 @@ export default function HDCalendarClient() {
   // HD rate. No rate anywhere: the lines land unpriced for the tech to rate on the job,
   // never at a made-up number. A failure is said, never swallowed - the job is booked
   // either way, and the lines can be added on it.
-  async function addHandoffLabor(workOrderId: string, h: { lines: Array<{ description: string; hours: number }>; rate: number | null }) {
+  async function addHandoffLabor(workOrderId: string, h: { lines: Array<{ description: string; hours: number }>; parts: HandoffPart[]; rate: number | null }) {
     const rate = h.rate ?? await shopHdLaborRate()
+    // A work order line's unit_cost is the COST and unit_price the SELL (CLAUDE.md). A
+    // hand-off part has neither yet: cost unknown (null, not a claimed $0), price 0, so the
+    // line totals $0 until the tech prices it on the work order.
+    const n = (k: number, word: string) => `${k} ${word} line${k === 1 ? '' : 's'}`
+    const what = [h.lines.length ? n(h.lines.length, 'labor') : null, h.parts.length ? n(h.parts.length, 'part') : null].filter(Boolean).join(' and ')
     try {
       const res = await fetch(`/api/hd/work-orders/${workOrderId}/line-items`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ line_items: h.lines.map(l => ({
-          type: 'labor', description: l.description, part_number: '', quantity: l.hours,
-          unit_cost: null, unit_price: rate, markup_percent: null,
-        })) }),
+        body: JSON.stringify({ line_items: [
+          ...h.lines.map(l => ({
+            type: 'labor', description: l.description, part_number: '', quantity: l.hours,
+            unit_cost: null, unit_price: rate, markup_percent: null,
+          })),
+          ...h.parts.map(p => ({
+            type: 'part', description: p.description, part_number: p.part_number, quantity: p.quantity,
+            unit_cost: null, unit_price: 0, markup_percent: null,
+          })),
+        ] }),
       })
       if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? 'save failed')
-      setHandoffNote(`Job booked with ${h.lines.length} labor line${h.lines.length === 1 ? '' : 's'} from QuickWrench${rate == null ? ' - no HD labor rate is set, so rate them on the work order' : ''}.`)
+      setHandoffNote(`Job booked with ${what} from QuickWrench${h.parts.length ? ' - price the parts on the work order' : ''}${rate == null && h.lines.length ? ' - no HD labor rate is set, so rate the labor on the work order' : ''}.`)
     } catch (e) {
-      setHandoffNote(`Job booked, but the QuickWrench labor lines could not be added (${(e as Error).message}). Add them on the work order.`)
+      setHandoffNote(`Job booked, but the QuickWrench lines could not be added (${(e as Error).message}). Add them on the work order.`)
     }
   }
 
@@ -242,7 +257,7 @@ export default function HDCalendarClient() {
       // A customer or unit that could not be linked in Intel Hub (lib/hd/document-links), said.
       if (data.unit_link_notice) window.alert(String(data.unit_link_notice))
       const woId = (data.work_order as { id?: string } | undefined)?.id
-      if (woId && handoffLabor?.lines.length) await addHandoffLabor(woId, handoffLabor)
+      if (woId && (handoffLabor?.lines.length || handoffLabor?.parts.length)) await addHandoffLabor(woId, handoffLabor!)
       setHandoffLabor(null)
       setHandoffReadings({})
       setBooking(false)
@@ -305,7 +320,7 @@ export default function HDCalendarClient() {
       const p = JSON.parse(raw) as {
         complaint?: string; notes?: string; service_type?: string
         unit_manufacturer?: string; unit_model?: string; unit_serial?: string
-        lineItems?: Array<{ mobile_hours: number; description?: string; diagnostic_fee_line?: boolean }>
+        lineItems?: Array<{ mobile_hours: number; description?: string; diagnostic_fee_line?: boolean; type?: unknown; part_number?: unknown; quantity?: unknown }>
         labor_rate?: number
         unit_hours?: number | string | null; vehicle_odometer?: number | string | null
       }
@@ -320,10 +335,26 @@ export default function HDCalendarClient() {
         .filter(li => !li.diagnostic_fee_line)
         .reduce((s, li) => s + (Number(li.mobile_hours) || 0), 0) * 10) / 10
       const lines = (p.lineItems ?? [])
+        .filter(li => li.type !== 'part')
         .map(li => ({ description: String(li.description ?? '').trim(), hours: Number(li.mobile_hours) || 0 }))
         .filter(l => l.description)
+      // A new work order has no lines, so nothing here can collide with a tech's own; the
+      // hand-off's parts are already one per part (lib/hd/handoff-parts handoffParts).
+      const handoffPartsIn: HandoffPart[] = (p.lineItems ?? [])
+        .filter(li => li.type === 'part')
+        .map(li => {
+          const qty = Number(li.quantity)
+          return {
+            description: String(li.description ?? '').trim(),
+            part_number: typeof li.part_number === 'string' ? li.part_number.trim() : '',
+            quantity:    Number.isFinite(qty) && qty > 0 ? qty : 1,
+          }
+        })
+        .filter(l => l.description)
       const sentRate = Number(p.labor_rate)
-      setHandoffLabor(lines.length ? { lines, rate: Number.isFinite(sentRate) && sentRate > 0 ? sentRate : null } : null)
+      setHandoffLabor(lines.length || handoffPartsIn.length
+        ? { lines, parts: handoffPartsIn, rate: Number.isFinite(sentRate) && sentRate > 0 ? sentRate : null }
+        : null)
       // The customer and unit from QuickWrench (lib/hd/qw-handoff), only what it sent.
       // A picked unit's id and its fleet account link the booking exactly as choosing
       // the unit in the picker below does.

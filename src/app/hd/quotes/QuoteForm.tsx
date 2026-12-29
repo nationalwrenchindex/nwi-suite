@@ -47,6 +47,7 @@ import {
   DiscountEditor, draftFrom, discountFromDraft, type DiscountDraft,
 } from '@/components/shared/DiscountEditor'
 import { hasCylinderDeactivation } from '@/lib/vehicle-detail'
+import { mergePartLines } from '@/lib/hd/handoff-parts'
 
 const ORANGE  = '#FF6600'
 const BLUE    = '#2969B0'
@@ -333,6 +334,9 @@ export default function QuoteForm({ initial = null, savedQwFix = null, draft = f
 
 
   const [parts, setParts] = useState<PartsDraft>({ part_number: '', description: '', quantity: '1', unit_cost: '0.00', markup: String(DEFAULT_HD_PARTS_MARKUP) })
+  // A part line opened from the list to price or change (a QuickWrench hand-off arrives at
+  // $0 for the tech to fill). Saving puts it back in its place; null = adding a new line.
+  const [editPartId, setEditPartId] = useState<string | null>(null)
   const [partsMarkupDefault, setPartsMarkupDefault] = useState(DEFAULT_HD_PARTS_MARKUP)
 
   const [form, setForm] = useState(() => withQuote(initial, {
@@ -563,6 +567,10 @@ export default function QuoteForm({ initial = null, savedQwFix = null, draft = f
           /** A typed job's machine and its repair procedure (lib/hd/typed-job). */
           equipment_type?: unknown
           detail?: unknown
+          /** 'part' (Dec 30, 2026): a part from the answer's PARTS NEEDED. */
+          type?: unknown
+          part_number?: unknown
+          quantity?: unknown
         }>
       }
       // QuickWrench sends the tech's configured rate. A hand-off without one (the
@@ -622,7 +630,25 @@ export default function QuoteForm({ initial = null, savedQwFix = null, draft = f
       if (prefill.lineItems?.length) {
         const sentSnaps = readTypedJobSnapshots((prefill as Record<string, unknown>).typed_job_snapshots)
         const formSnaps: Array<TypedJobSnapshot & { form_line_id: string }> = []
-        setLineItems(prefill.lineItems.map(li => {
+        // A PART line (lib/hd/handoff-parts): its quantity and its reason, cost and sell at
+        // zero for the tech to price - never a guessed price. Added only when the quote
+        // does not already have the part; a line already here stays exactly as it is.
+        const handoffPartsIn: LineItem[] = prefill.lineItems.filter(li => li.type === 'part').map(li => {
+          const qty = Number(li.quantity)
+          return {
+            id:                     crypto.randomUUID(),
+            type:                   'parts' as const,
+            description:            String(li.description ?? '').trim(),
+            book_hours: 0, book_hours_max: 0, mobile_hours: 0, mobile_hours_max: 0,
+            requires_refrigeration: false, recharge_added: false,
+            part_number:            typeof li.part_number === 'string' ? li.part_number.trim() : '',
+            quantity:               Number.isFinite(qty) && qty > 0 ? qty : 1,
+            unit_cost: 0, unit_cost_base: 0,
+            amount: 0, amount_max: 0,
+          }
+        }).filter(li => li.description)
+        const handoffLabor = prefill.lineItems.filter(li => li.type !== 'part')
+        setLineItems(existing => mergePartLines([...existing, ...handoffLabor.map((li): LineItem => {
           const estimate = readLaborEstimate(li.labor_estimate)
           const formId = crypto.randomUUID()
           const handoffId = (li as { id?: unknown }).id
@@ -645,7 +671,7 @@ export default function QuoteForm({ initial = null, savedQwFix = null, draft = f
               ? { equipment_type: li.equipment_type } : {}),
             ...(typeof li.detail === 'string' && li.detail.trim() ? { detail: li.detail.trim() } : {}),
           }
-        }))
+        })], handoffPartsIn, l => l.type === 'parts'))
         typedSnapshots.current = formSnaps
       }
     } catch {} })()
@@ -1134,7 +1160,7 @@ export default function QuoteForm({ initial = null, savedQwFix = null, draft = f
     if (!parts.description.trim()) { setToast('Enter the line description, or pick a part to fill it.'); return }
     const amount = lineAmount(qty, cost, markup)
     const item: LineItem = {
-      id: crypto.randomUUID(),
+      id: editPartId ?? crypto.randomUUID(),
       type: 'parts',
       description: parts.description.trim(),
       book_hours: 0, book_hours_max: 0,
@@ -1149,10 +1175,28 @@ export default function QuoteForm({ initial = null, savedQwFix = null, draft = f
       amount,
       amount_max: amount,
     }
-    setLineItems(l => [...l, item])
+    // Editing: the line keeps its place and everything on it the form does not set (its
+    // comment). Adding: appended.
+    if (editPartId) setLineItems(l => l.map(i => (i.id === editPartId ? { ...i, ...item } : i)))
+    else setLineItems(l => [...l, item])
     setParts({ part_number: '', description: '', quantity: '1', unit_cost: '0.00', markup: String(partsMarkupDefault) })
     setPartLookup(null)
+    setEditPartId(null)
     setPartsModal(false)
+  }
+
+  /** Open a part line in the parts form to price or change it. */
+  function editPartsItem(item: LineItem) {
+    setParts({
+      part_number: item.part_number ?? '',
+      description: item.description,
+      quantity:    String(item.quantity || 1),
+      unit_cost:   (item.unit_cost_base ?? 0).toFixed(2),
+      markup:      String(item.markup_percent ?? partsMarkupDefault),
+    })
+    setPartLookup(null)
+    setEditPartId(item.id)
+    setPartsModal(true)
   }
 
   function removeItem(id: string) {
@@ -2002,6 +2046,10 @@ export default function QuoteForm({ initial = null, savedQwFix = null, draft = f
                         <div className="flex items-center gap-2">
                           <span className="text-xs px-1.5 py-0.5 rounded font-semibold shrink-0" style={{ background: '#EBF5FF', color: BLUE }}>PRT</span>
                           <span className="text-sm" style={{ color: TEXT }}>{item.description}</span>
+                          <button type="button" onClick={() => editPartsItem(item)} data-testid="hd-quote-part-edit"
+                            className="text-xs underline shrink-0" style={{ color: BLUE }}>
+                            {item.amount === 0 && !item.unit_cost_base ? 'Price' : 'Edit'}
+                          </button>
                         </div>
                         {item.part_number && (
                           <span className="block text-xs font-mono mt-0.5 ml-7" style={{ color: MUTED }}>{item.part_number}</span>
@@ -2304,7 +2352,7 @@ export default function QuoteForm({ initial = null, savedQwFix = null, draft = f
       {partsModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.4)' }}>
           <div style={{ background: CARD, borderRadius: 12, padding: 24, width: '100%', maxWidth: 620, maxHeight: '92vh', overflowY: 'auto' }}>
-            <h3 className="font-condensed font-bold text-xl mb-4" style={{ color: TEXT }}>ADD PARTS LINE</h3>
+            <h3 className="font-condensed font-bold text-xl mb-4" style={{ color: TEXT }}>{editPartId ? 'EDIT PARTS LINE' : 'ADD PARTS LINE'}</h3>
             <div className="flex flex-col gap-4">
               {/* 1. FIND IT - filtered to the unit on this quote. */}
               <DocumentPartLookup
@@ -2362,14 +2410,14 @@ export default function QuoteForm({ initial = null, savedQwFix = null, draft = f
               </p>
               <div className="flex gap-3">
                 <button
-                  onClick={() => { setPartsModal(false); setParts({ part_number: '', description: '', quantity: '1', unit_cost: '0.00', markup: String(partsMarkupDefault) }); setPartLookup(null) }}
+                  onClick={() => { setPartsModal(false); setEditPartId(null); setParts({ part_number: '', description: '', quantity: '1', unit_cost: '0.00', markup: String(partsMarkupDefault) }); setPartLookup(null) }}
                   className="flex-1 py-2.5 rounded-lg font-semibold text-sm"
                   style={{ background: '#F3F4F6', color: '#374151' }}
                 >
                   Cancel
                 </button>
                 <button onClick={addPartsItem} className="flex-1 py-2.5 rounded-lg font-semibold text-sm text-on-fill" style={{ background: BLUE }}>
-                  Add Line
+                  {editPartId ? 'Save Line' : 'Add Line'}
                 </button>
               </div>
             </div>

@@ -34,6 +34,7 @@ import { parseAddress } from '@/lib/hd/address-parse'
 import LaborLineModal from '@/components/hd/LaborLineModal'
 import { laborCategories } from '@/lib/hd/labor-line-build'
 import { hasCylinderDeactivation } from '@/lib/vehicle-detail'
+import { mergePartLines } from '@/lib/hd/handoff-parts'
 
 // Direct-invoice fast path: skip the quote/approval step and bill a trusted
 // customer directly. Mirrors the quote form but posts straight to /api/hd/invoices.
@@ -125,6 +126,9 @@ export default function NewInvoicePage() {
   const [partsModal, setPartsModal] = useState(false)
 
   const [parts, setParts] = useState({ part_number: '', description: '', quantity: '1', unit_cost: '0.00', markup: String(DEFAULT_HD_PARTS_MARKUP) })
+  // A part line opened from the list to price or change (a QuickWrench hand-off arrives at
+  // $0 for the tech to fill). Saving puts it back in its place; null = adding a new line.
+  const [editPartId, setEditPartId] = useState<string | null>(null)
   const [partsMarkupDefault, setPartsMarkupDefault] = useState(DEFAULT_HD_PARTS_MARKUP)
 
   const [customerSearch, setCustomerSearch]   = useState('')
@@ -331,7 +335,7 @@ export default function NewInvoicePage() {
         vehicle_odometer?: number | string | null; unit_hours?: number | string | null
         unit_hours_last_known?: number | null
         labor_rate?: number; include_diagnostic?: boolean; diagnostic_fee?: number
-        lineItems?: Array<{ description: string; mobile_hours: number }>
+        lineItems?: Array<{ description: string; mobile_hours: number; type?: unknown; part_number?: unknown; quantity?: unknown }>
       }
       // A hand-off without a rate is priced at the shop's HD rate from Settings, read
       // here. None set anywhere: the lines arrive unpriced and the rate box says so.
@@ -377,13 +381,29 @@ export default function NewInvoicePage() {
       }))
 
       if (p.lineItems?.length) {
-        setLineItems(p.lineItems.map(li => ({
+        // A PART line (lib/hd/handoff-parts): its quantity and its reason, cost and sell at
+        // zero for the tech to price - never a guessed price. Added only when the invoice
+        // does not already have the part; a line already here stays exactly as it is.
+        const partsIn: LineItem[] = p.lineItems.filter(li => li.type === 'part').map(li => {
+          const qty = Number(li.quantity)
+          return {
+            id: crypto.randomUUID(), type: 'parts' as const,
+            description:  String(li.description ?? '').trim(),
+            mobile_hours: 0,
+            part_number:  typeof li.part_number === 'string' ? li.part_number.trim() : '',
+            quantity:     Number.isFinite(qty) && qty > 0 ? qty : 1,
+            unit_cost: 0, unit_cost_base: 0,
+            amount: 0,
+          }
+        }).filter(li => li.description)
+        const laborIn: LineItem[] = p.lineItems.filter(li => li.type !== 'part').map(li => ({
           id: crypto.randomUUID(), type: 'labor' as const,
           description:  li.description,
           mobile_hours: li.mobile_hours,
           part_number: '', quantity: 0, unit_cost: 0,
           amount: parseFloat((li.mobile_hours * rate).toFixed(2)),
-        })))
+        }))
+        setLineItems(existing => mergePartLines([...existing, ...laborIn], partsIn, l => l.type === 'parts'))
       }
     } catch { /* ignore */ } })()
   }, [])
@@ -445,17 +465,34 @@ export default function NewInvoicePage() {
     const qty    = parseFloat(parts.quantity)  || 1
     const cost   = parseFloat(parts.unit_cost) || 0
     const markup = parseFloat(parts.markup)    || 0
-    setLineItems(l => [...l, {
-      id: crypto.randomUUID(), type: 'parts', description,
+    const line: LineItem = {
+      id: editPartId ?? crypto.randomUUID(), type: 'parts', description,
       mobile_hours: 0, part_number: parts.part_number.trim(),
       quantity: qty,
       unit_cost: sellPrice(cost, markup),
       unit_cost_base: cost,
       markup_percent: markup,
       amount: lineAmount(qty, cost, markup),
-    }])
+    }
+    // Editing: the line keeps its place. Adding: appended.
+    if (editPartId) setLineItems(l => l.map(i => (i.id === editPartId ? { ...i, ...line } : i)))
+    else setLineItems(l => [...l, line])
     setParts({ part_number: '', description: '', quantity: '1', unit_cost: '0.00', markup: String(partsMarkupDefault) })
+    setEditPartId(null)
     setPartsModal(false)
+  }
+
+  /** Open a part line in the parts form to price or change it. */
+  function editPartsLine(item: LineItem) {
+    setParts({
+      part_number: item.part_number ?? '',
+      description: item.description,
+      quantity:    String(item.quantity || 1),
+      unit_cost:   (item.unit_cost_base ?? 0).toFixed(2),
+      markup:      String(item.markup_percent ?? partsMarkupDefault),
+    })
+    setEditPartId(item.id)
+    setPartsModal(true)
   }
 
   function removeItem(id: string) { setLineItems(l => l.filter(i => i.id !== id)) }
@@ -862,6 +899,12 @@ export default function NewInvoicePage() {
                         : `${item.quantity} × ${fmt(item.unit_cost)}${item.markup_percent ? ` (cost ${fmt(item.unit_cost_base ?? 0)} + ${item.markup_percent}%)` : ''}${item.part_number ? ` · ${item.part_number}` : ''}`}
                     </p>
                   </div>
+                  {item.type === 'parts' && (
+                    <button type="button" onClick={() => editPartsLine(item)} data-testid="hd-invoice-part-edit"
+                      className="text-xs underline shrink-0" style={{ color: BLUE }}>
+                      {item.amount === 0 && !item.unit_cost_base ? 'Price' : 'Edit'}
+                    </button>
+                  )}
                   <span className="text-sm font-semibold" style={{ color: TEXT }}>{fmt(item.amount)}</span>
                   <button onClick={() => removeItem(item.id)} style={{ color: 'var(--paper-muted)' }}>
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
@@ -1029,7 +1072,7 @@ export default function NewInvoicePage() {
       {partsModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.4)' }}>
           <div style={{ background: CARD, borderRadius: 12, padding: 24, width: '100%', maxWidth: 520 }}>
-            <h3 className="font-condensed font-bold text-xl mb-4" style={{ color: TEXT }}>ADD PARTS LINE</h3>
+            <h3 className="font-condensed font-bold text-xl mb-4" style={{ color: TEXT }}>{editPartId ? 'EDIT PARTS LINE' : 'ADD PARTS LINE'}</h3>
             <div className="flex flex-col gap-4">
               <Field label="Part Number"><input style={inp} value={parts.part_number} onChange={e => setParts(d => ({ ...d, part_number: e.target.value }))} placeholder="11-9959 or 30-60143-01" autoFocus /></Field>
               <Field label="Description"><input style={inp} value={parts.description} onChange={e => setParts(d => ({ ...d, description: e.target.value }))} placeholder="Part description" /></Field>
@@ -1056,8 +1099,8 @@ export default function NewInvoicePage() {
                 Line total: <strong style={{ color: TEXT }}>{fmt(lineAmount(parseFloat(parts.quantity) || 1, parseFloat(parts.unit_cost) || 0, parseFloat(parts.markup) || 0))}</strong>
               </p>
               <div className="flex gap-3">
-                <button onClick={() => setPartsModal(false)} className="flex-1 py-2.5 rounded-lg font-semibold text-sm" style={{ background: '#F3F4F6', color: '#374151' }}>Cancel</button>
-                <button onClick={addParts} className="flex-1 py-2.5 rounded-lg font-semibold text-sm text-on-fill" style={{ background: BLUE }}>Add Line</button>
+                <button onClick={() => { setPartsModal(false); setEditPartId(null); setParts({ part_number: '', description: '', quantity: '1', unit_cost: '0.00', markup: String(partsMarkupDefault) }) }} className="flex-1 py-2.5 rounded-lg font-semibold text-sm" style={{ background: '#F3F4F6', color: '#374151' }}>Cancel</button>
+                <button onClick={addParts} className="flex-1 py-2.5 rounded-lg font-semibold text-sm text-on-fill" style={{ background: BLUE }}>{editPartId ? 'Save Line' : 'Add Line'}</button>
               </div>
             </div>
           </div>
