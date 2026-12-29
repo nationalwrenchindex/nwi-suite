@@ -45,7 +45,11 @@ const UNIT = String.raw`(?:(?:ft|foot|feet)[\s.\-·]*(?:lbs?|pounds?)|lbs?[\s.\-
 // "4 ft-lbs", "7.2 to 8.7 lb-ft", "18-22 ft-lbs", "110–150 Nm".
 const FIGURE = String.raw`${NUM}(?:\s*(?:-|–|—|to)\s*${NUM})?\s*${UNIT}`
 // A figure with its conversions: "4 ft-lbs (5.4 N·m / 48 in-lbs)", "68 Nm / 50 ft-lbs".
-const CLUSTER = String.raw`(\bto\s+)?(${FIGURE}(?:\s*[(/]\s*${FIGURE}(?:\s*/\s*${FIGURE})*\s*\)?)?)`
+// The lead-in goes with it, so the sentence still reads: "to the manufacturer's published
+// torque spec of 4 ft-lbs" and "to Kia published torque specification of 4 ft-lbs" both
+// become "to the exact spec (...)", never "spec of to the exact spec".
+const LEAD = String.raw`\bto\s+(?:the\s+)?(?:[\w'’]+\s+){0,3}?spec(?:ification)?s?\s+(?:of\s+)?|\bto\s+`
+const CLUSTER = String.raw`(${LEAD})?(${FIGURE}(?:\s*[(/]\s*${FIGURE}(?:\s*/\s*${FIGURE})*\s*\)?)?)`
 
 const figureRe = () => new RegExp(FIGURE, 'gi')
 

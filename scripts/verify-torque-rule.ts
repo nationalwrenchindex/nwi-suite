@@ -110,6 +110,13 @@ const t1 = stripUnsourcedTorque(tel1, given), t2 = stripUnsourcedTorque(tel2, gi
 check('Telluride run 1: both invented figures print as the service manual, LD\'s words',
   findTorqueFigures(t1).length === 0 && t1 === `15. Torque the valve cover bolts in a crisscross pattern in two steps: initial pass ${LD_FREE_TEXT}, and final pass ${LD_FREE_TEXT}.`, t1)
 check('Telluride run 2: the 4 ft-lbs and its conversion go together', t2 === `15. Install and torque all valve cover retaining bolts in a crisscross pattern starting from the center outward ${LD_FREE_TEXT}.`, t2)
+// The two shapes the Dec 30 re-run printed: the lead-in goes with the figure, so it reads.
+for (const [line, want] of [
+  ["17. Tighten valve cover bolts in a crisscross sequence starting from the center outward to the manufacturer's published torque spec of 4 ft-lbs (5.4 N·m).",
+   `17. Tighten valve cover bolts in a crisscross sequence starting from the center outward ${LD_FREE_TEXT}.`],
+  ['15. Torque valve cover perimeter bolts in a crisscross pattern to Kia published torque specification of 7.2 to 8.7 lb-ft.',
+   `15. Torque valve cover perimeter bolts in a crisscross pattern ${LD_FREE_TEXT}.`],
+]) check(`a "published spec of N" lead-in is replaced with the figure: "${line.slice(0, 50)}..."`, stripUnsourcedTorque(line, given) === want, stripUnsourcedTorque(line, given))
 check('a figure picked out of Brock\'s range is the model\'s, not his', stripUnsourcedTorque('EGR valve bolts to 20 ft-lbs.', given) === `EGR valve bolts ${LD_FREE_TEXT}.`)
 // Everything LD would have replaced, HD now replaces (LD's own test decides what that is).
 const ldWouldReplace: Array<[string, string]> = [
