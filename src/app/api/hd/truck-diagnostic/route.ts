@@ -16,7 +16,8 @@ import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
 // Dec 30, 2026 (Brock): a torque figure the model was not given prints as the service
 // manual, LD's words (lib/hd/torque-sourced). The wheel-range strip runs inside it, unchanged.
 import { stripUnsourcedTorque } from '@/lib/hd/torque-sourced'
-import { stripPartPrices, versionedCacheKey } from '@/lib/ai-parts-rules'
+import { stripPartPrices } from '@/lib/ai-parts-rules'
+import { lookupLibrary, countLibraryHit, libraryKeys, keySlug } from '@/lib/diagnostic-library'
 import { cleanTypedJob, type HdEquipment } from '@/lib/hd/typed-job'
 import { typedJobDirective, typedJobSearchDirective, truckRouteSystemPrompt, TYPED_JOB_FORMAT_NOTE } from '@/lib/hd/typed-job-prompts'
 
@@ -172,36 +173,42 @@ export async function POST(req: NextRequest) {
             typedJobDirective('truck', typedJob),
           ].filter(v => v !== null).join('\n')
 
-    // ── Response cache (engine + fault-code keyed) ──────────────────────────
-    // The key is faithful only when the answer depends solely on engine brand +
-    // model + SPN/FMI. Skip the cache for vehicle-specific or free-text-symptom
-    // queries — their answers vary beyond the key, so a hit could otherwise
-    // return a wrong-vehicle result.
+    // ── Response cache (engine + fault code + vehicle keyed) ────────────────
+    // The key carries everything a coded lookup's answer depends on: engine brand and
+    // model, SPN/FMI, and (Dec 30, 2026) the vehicle's year, make, model and engine. The
+    // vehicle used to be missing from the key, so a vehicle-specific answer was not cached
+    // at all - the coded lookup on a known truck, the most reusable answer there is, was
+    // thrown away. With the vehicle in the key, two trucks with the same code never share
+    // an answer, and the vehicle is written to its own columns so the library can be
+    // browsed. A lookup with no vehicle keeps its old key exactly.
+    // Still never cached: a typed job and a free-text symptom - one shop's description of
+    // a noise is not the next shop's.
     const spnKey = spn?.trim() ?? ''
     const fmiKey = fmi?.trim() ?? ''
     const vehicleSpecific = !!(vehicleYear?.trim() || vehicleMake?.trim() || vehicleModel?.trim() || vehicleEngine?.trim())
-    const cacheable = !typedJob && (spnKey.length > 0 || fmiKey.length > 0) && !(truckSymptom?.trim()) && !vehicleSpecific
-    // The prompt version is in the key (Dec 29, 2026): new wording routes past old answers.
-    const cacheKey  = versionedCacheKey(`truck-${truckBrand}-${engineModel}-${spnKey}-${fmiKey}`)
+    const cacheable = !typedJob && (spnKey.length > 0 || fmiKey.length > 0) && !(truckSymptom?.trim())
+    const vehicleKey = vehicleSpecific
+      ? `-v-${keySlug(vehicleYear)}-${keySlug(vehicleMake)}-${keySlug(vehicleModel)}-${keySlug(vehicleEngine)}`
+      : ''
+    // Unversioned; lib/diagnostic-library adds the prompt version and keeps reviewed
+    // entries reachable across a version bump.
+    const baseKey   = `truck-${truckBrand}-${engineModel}-${spnKey}-${fmiKey}${vehicleKey}`
+    const { cache_key: cacheKey } = libraryKeys(baseKey)
 
     // What the model is given: the directive, the system prompt, the user turn.
     const givenToModel = [searchDirective, systemPrompt, truckUserPrompt]
 
+    // A corrected entry serves the human's answer; a rejected one is never served and
+    // never overwritten (blockWrite) - lib/diagnostic-library.
+    let blockWrite = false
     if (cacheable) {
-      const { data: cached } = await supabase
-        .from('hd_cached_diagnostics')
-        .select('result_html')
-        .eq('cache_key', cacheKey)
-        .maybeSingle()
-      if (cached?.result_html) {
+      const pick = await lookupLibrary(supabase, baseKey)
+      blockWrite = pick.blockWrite
+      if (pick.row && pick.html) {
         // Hit — return the cached result with NO API call. Atomic single-UPDATE
         // hit counter via the service client (no user write policy).
-        try {
-          await createServiceClient().rpc('increment_hd_cache_hit', { p_cache_key: cacheKey })
-        } catch (e) {
-          console.error('[hd/truck-diagnostic] cache hit increment failed', e)
-        }
-        return new Response(stripPartPrices(stripUnsourcedTorque(filterCrossReferences(cached.result_html).text, givenToModel)), {
+        await countLibraryHit(pick.row, 'hd/truck-diagnostic')
+        return new Response(stripPartPrices(stripUnsourcedTorque(filterCrossReferences(pick.html).text, givenToModel)), {
           headers: {
             'Content-Type':      'text/plain; charset=utf-8',
             'Cache-Control':     'no-store, no-transform',
@@ -285,10 +292,14 @@ export async function POST(req: NextRequest) {
 
         // Cache genuine AI results only — never the placeholder. Flag hazardous
         // electrical content for founder review.
-        if (cacheable && producedReal && full.trim() && full !== TRUCK_FALLBACK_ANALYSIS) {
+        if (cacheable && !blockWrite && producedReal && full.trim() && full !== TRUCK_FALLBACK_ANALYSIS) {
           try {
             const { error: cacheErr } = await createServiceClient().from('hd_cached_diagnostics').upsert({
-              cache_key:    cacheKey,
+              ...libraryKeys(baseKey),
+              vehicle_year:   vehicleYear?.trim()   || null,
+              vehicle_make:   vehicleMake?.trim()   || null,
+              vehicle_model:  vehicleModel?.trim()  || null,
+              vehicle_engine: vehicleEngine?.trim() || null,
               engine_brand: truckBrand,
               engine_model: engineModel,
               spn:          spnKey || null,

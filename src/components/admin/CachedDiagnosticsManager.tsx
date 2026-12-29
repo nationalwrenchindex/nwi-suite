@@ -22,9 +22,39 @@ export interface CachedEntry {
   reviewed_by:   string | null
   citations:     string[] | null
   expires_at:    string | null
+  // Migration 204 - the diagnostic library (lib/diagnostic-library).
+  suite?:          string | null
+  review_status:   string
+  corrected_html:  string | null
+  review_note:     string | null
+  base_key:        string | null
+  vehicle_year:    string | null
+  vehicle_make:    string | null
+  vehicle_model:   string | null
+  vehicle_engine:  string | null
 }
 
 type SortKey = 'most_searched' | 'recent_accessed' | 'recent_cached'
+
+// The review queue. Default: unreviewed, busiest first - the entry asked for forty times is
+// worth the founder's attention, the one asked for once is not.
+type StatusFilter = 'unreviewed' | 'verified' | 'corrected' | 'rejected' | 'all'
+const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
+  { key: 'unreviewed', label: 'Unreviewed' },
+  { key: 'corrected',  label: 'Corrected' },
+  { key: 'verified',   label: 'Verified' },
+  { key: 'rejected',   label: 'Rejected' },
+  { key: 'all',        label: 'All' },
+]
+
+// The badge prints the column's value and nothing else: an entry is never shown as
+// reviewed unless review_status says it is.
+const STATUS_STYLE: Record<string, string> = {
+  unreviewed: 'bg-white/10 text-white/60',
+  verified:   'bg-green-500/20 text-green-300',
+  corrected:  'bg-blue-500/20 text-blue-300',
+  rejected:   'bg-red-500/20 text-red-300',
+}
 
 // Section headers the diagnostic results use — mirrors the QuickWrench parser so
 // a promote can pre-fill the structured verified columns from result_html.
@@ -97,6 +127,11 @@ function fmtDate(d: string | null): string {
 }
 
 function identity(e: CachedEntry): string {
+  const vehicle = [e.vehicle_year, e.vehicle_make, e.vehicle_model, e.vehicle_engine].filter(Boolean).join(' ')
+  if (vehicle) {
+    const engine = [e.engine_brand, e.engine_model].filter(Boolean).join(' ')
+    return engine ? `${vehicle} (${engine})` : vehicle
+  }
   if (e.manufacturer) return [e.manufacturer, e.unit_model].filter(Boolean).join(' ') || '—'
   return [e.engine_brand, e.engine_model].filter(Boolean).join(' ') || '—'
 }
@@ -122,6 +157,7 @@ export default function CachedDiagnosticsManager({ entries }: { entries: CachedE
 
   const [editEntry, setEditEntry] = useState<CachedEntry | null>(null)
   const [editText,  setEditText]  = useState('')
+  const [editNote,  setEditNote]  = useState('')
 
   const [promoteEntry, setPromoteEntry] = useState<CachedEntry | null>(null)
   const [promoteForm,  setPromoteForm]  = useState<PromoteForm | null>(null)
@@ -130,17 +166,22 @@ export default function CachedDiagnosticsManager({ entries }: { entries: CachedE
   const [reviewOnly, setReviewOnly] = useState(false)
   const needsReviewCount = rows.filter(r => r.needs_review).length
 
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('unreviewed')
+  const statusCount = (k: StatusFilter) => k === 'all' ? rows.length : rows.filter(r => (r.review_status || 'unreviewed') === k).length
+
   const sorted = useMemo(() => {
-    const copy = rows.filter(r => (reviewOnly ? r.needs_review : true))
+    const copy = rows
+      .filter(r => statusFilter === 'all' || (r.review_status || 'unreviewed') === statusFilter)
+      .filter(r => (reviewOnly ? r.needs_review : true))
     copy.sort((a, b) => {
       if (sort === 'most_searched')   return (b.search_count ?? 0) - (a.search_count ?? 0)
       if (sort === 'recent_accessed') return (b.last_accessed ?? '').localeCompare(a.last_accessed ?? '')
       return (b.created_at ?? '').localeCompare(a.created_at ?? '')
     })
     return copy
-  }, [rows, sort, reviewOnly])
+  }, [rows, sort, reviewOnly, statusFilter])
 
-  async function call(payload: Record<string, unknown>): Promise<boolean> {
+  async function call(payload: Record<string, unknown>): Promise<Record<string, unknown> | null> {
     setError(null); setNotice(null)
     try {
       const res  = await fetch('/api/admin/cached-diagnostics', {
@@ -148,37 +189,55 @@ export default function CachedDiagnosticsManager({ entries }: { entries: CachedE
         headers: { 'Content-Type': 'application/json' },
         body:    JSON.stringify(payload),
       })
-      const json = await res.json().catch(() => ({})) as { error?: unknown }
+      const json = await res.json().catch(() => ({})) as Record<string, unknown>
       if (!res.ok) {
         setError(typeof json.error === 'string' ? json.error : `Request failed (${res.status})`)
-        return false
+        return null
       }
-      return true
+      return json
     } catch {
       setError('Network error — please try again.')
-      return false
+      return null
     }
+  }
+
+  // Every review writes through the route and the row takes what the server READ BACK, so
+  // the status on screen is the column's, never the one the button asked for.
+  async function review(e: CachedEntry, status: string, extra: { corrected_html?: string; review_note?: string } = {}): Promise<boolean> {
+    setBusyId(e.id)
+    const json = await call({ action: 'review', id: e.id, status, ...extra })
+    setBusyId(null)
+    const saved = json?.entry as Partial<CachedEntry> | undefined
+    if (!saved) return false
+    setRows(rs => rs.map(r => r.id === e.id ? { ...r, ...saved } : r))
+    setNotice(`Marked ${saved.review_status}.`)
+    return true
   }
 
   async function saveEdit() {
     if (!editEntry) return
-    setBusyId(editEntry.id)
-    const ok = await call({ action: 'update', id: editEntry.id, result_html: editText })
-    setBusyId(null)
-    if (ok) {
-      const stamp = new Date().toISOString()
-      setRows(rs => rs.map(r => r.id === editEntry.id
-        ? { ...r, result_html: editText, last_accessed: stamp, needs_review: false, reviewed_at: stamp }
-        : r))
-      setNotice('Saved corrected result.')
-      setEditEntry(null)
-    }
+    const ok = await review(editEntry, 'corrected', { corrected_html: editText, review_note: editNote })
+    if (ok) setEditEntry(null)
+  }
+
+  async function doVerify(e: CachedEntry) {
+    await review(e, 'verified')
+  }
+
+  async function doReject(e: CachedEntry) {
+    const note = window.prompt('Reject this entry? It will no longer be served; every lookup gets a fresh answer until it is corrected. Reason (optional):', e.review_note ?? '')
+    if (note === null) return
+    await review(e, 'rejected', { review_note: note })
+  }
+
+  async function doReset(e: CachedEntry) {
+    await review(e, 'unreviewed')
   }
 
   async function doDelete(e: CachedEntry) {
     if (!window.confirm(`Delete cached entry "${e.cache_key}"? The next lookup will regenerate it.`)) return
     setBusyId(e.id)
-    const ok = await call({ action: 'delete', id: e.id })
+    const ok = !!(await call({ action: 'delete', id: e.id }))
     setBusyId(null)
     if (ok) { setRows(rs => rs.filter(r => r.id !== e.id)); setNotice('Deleted cached entry.') }
   }
@@ -190,7 +249,7 @@ export default function CachedDiagnosticsManager({ entries }: { entries: CachedE
       return
     }
     setBusyId(promoteEntry.id)
-    const ok = await call({ action: 'promote', id: promoteEntry.id, fields: promoteForm })
+    const ok = !!(await call({ action: 'promote', id: promoteEntry.id, fields: promoteForm }))
     setBusyId(null)
     if (ok) {
       setRows(rs => rs.filter(r => r.id !== promoteEntry.id))
@@ -226,8 +285,25 @@ export default function CachedDiagnosticsManager({ entries }: { entries: CachedE
         Cached Diagnostics ({rows.length})
       </h2>
       <p className="text-white/40 text-sm mb-3">
-        Review, correct, delete, or promote AI/web-search results to verified.
+        The diagnostic library. A corrected entry serves your answer to every shop from then on;
+        a rejected one is never served. Reviewed entries survive a prompt-version change.
       </p>
+
+      <div className="flex flex-wrap items-center gap-2 mb-2" data-testid="cache-status-filters">
+        {STATUS_FILTERS.map(f => (
+          <button
+            key={f.key}
+            type="button"
+            data-status-filter={f.key}
+            onClick={() => setStatusFilter(f.key)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+              statusFilter === f.key ? 'bg-orange text-white' : 'bg-dark-card border border-dark-border text-white/50 hover:text-white/80'
+            }`}
+          >
+            {f.label} ({statusCount(f.key)})
+          </button>
+        ))}
+      </div>
 
       <div className="flex flex-wrap items-center gap-2 mb-3">
         {sortBtn('most_searched',   'Most Searched')}
@@ -254,18 +330,19 @@ export default function CachedDiagnosticsManager({ entries }: { entries: CachedE
         <table className="w-full">
           <thead className="bg-dark-lighter">
             <tr>
-              <th className={th}>Identity</th>
+              <th className={th}>Vehicle / Unit</th>
               <th className={th}>Code</th>
-              <th className={th}>Source</th>
               <th className={th}>Searches</th>
-              <th className={th}>Last Accessed</th>
+              <th className={th}>Status</th>
+              <th className={th}>Last Served</th>
+              <th className={th}>Source</th>
               <th className={th}>Cache Key</th>
               <th className={th}>Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-dark-border/50">
             {sorted.map(e => (
-              <tr key={e.id} className="hover:bg-dark-lighter/40 transition-colors">
+              <tr key={e.id} data-cache-row={e.id} data-review-status={e.review_status || 'unreviewed'} className="hover:bg-dark-lighter/40 transition-colors">
                 <td className={td}>
                   {identity(e)}
                   {e.needs_review && (
@@ -275,25 +352,67 @@ export default function CachedDiagnosticsManager({ entries }: { entries: CachedE
                   )}
                 </td>
                 <td className={td}>{codeLabel(e)}</td>
+                <td className={`${td} tabular-nums`}>{e.search_count ?? 0}</td>
+                <td className={td}>
+                  <span
+                    data-testid="cache-review-status"
+                    title={e.review_note ?? undefined}
+                    className={`inline-flex items-center px-1.5 py-0.5 rounded text-xs font-semibold uppercase ${STATUS_STYLE[e.review_status] ?? STATUS_STYLE.unreviewed}`}
+                  >
+                    {e.review_status || 'unreviewed'}
+                  </span>
+                  {e.review_status !== 'unreviewed' && e.reviewed_at && (
+                    <span className="block text-xs text-white/30">{fmtDate(e.reviewed_at)}</span>
+                  )}
+                </td>
+                <td className={`${td} text-white/60`}>{fmtDate(e.last_accessed)}</td>
                 <td className={`${td} text-white/50`}>
-                  {e.source ?? '—'}
+                  {e.suite === 'ld' ? 'LD · ' : ''}{e.source ?? '—'}
                   {e.source === 'parts_manager' && e.expires_at && (
                     <span className="block text-xs text-white/30">Expires: {fmtDate(e.expires_at)}</span>
                   )}
                 </td>
-                <td className={`${td} tabular-nums`}>{e.search_count ?? 0}</td>
-                <td className={`${td} text-white/60`}>{fmtDate(e.last_accessed)}</td>
                 <td className={`${td} text-white/40 font-mono text-xs max-w-[16rem] truncate`} title={e.cache_key}>{e.cache_key}</td>
                 <td className={td}>
                   <div className="flex gap-2">
+                    {e.review_status !== 'verified' && (
+                      <button
+                        type="button"
+                        onClick={() => doVerify(e)}
+                        disabled={busyId === e.id}
+                        className="px-2.5 py-1 rounded text-xs font-medium bg-green-500/10 border border-green-500/30 text-green-300 hover:bg-green-500/20 disabled:opacity-40"
+                      >
+                        Verify
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => { setEditEntry(e); setEditText(e.result_html) }}
+                      onClick={() => { setEditEntry(e); setEditText(e.corrected_html ?? e.result_html); setEditNote(e.review_note ?? '') }}
                       disabled={busyId === e.id}
                       className="px-2.5 py-1 rounded text-xs font-medium bg-dark-lighter border border-dark-border text-white/70 hover:text-white disabled:opacity-40"
                     >
-                      Edit
+                      Correct
                     </button>
+                    {e.review_status !== 'rejected' && (
+                      <button
+                        type="button"
+                        onClick={() => doReject(e)}
+                        disabled={busyId === e.id}
+                        className="px-2.5 py-1 rounded text-xs font-medium bg-red-500/10 border border-red-500/30 text-red-300 hover:bg-red-500/20 disabled:opacity-40"
+                      >
+                        Reject
+                      </button>
+                    )}
+                    {e.review_status !== 'unreviewed' && (
+                      <button
+                        type="button"
+                        onClick={() => doReset(e)}
+                        disabled={busyId === e.id}
+                        className="px-2.5 py-1 rounded text-xs font-medium bg-dark-lighter border border-dark-border text-white/50 hover:text-white disabled:opacity-40"
+                      >
+                        Unreview
+                      </button>
+                    )}
                     {canPromote(e) && (
                       <button
                         type="button"
@@ -318,7 +437,9 @@ export default function CachedDiagnosticsManager({ entries }: { entries: CachedE
             ))}
             {sorted.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-4 py-8 text-center text-white/30 text-sm">No cached diagnostics yet</td>
+                <td colSpan={8} className="px-4 py-8 text-center text-white/30 text-sm">
+                  {rows.length === 0 ? 'No cached diagnostics yet' : 'No entries with this status'}
+                </td>
               </tr>
             )}
           </tbody>
@@ -329,13 +450,24 @@ export default function CachedDiagnosticsManager({ entries }: { entries: CachedE
       {editEntry && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setEditEntry(null)}>
           <div className="bg-dark-card border border-dark-border rounded-xl w-full max-w-2xl max-h-[85vh] overflow-y-auto p-5" onClick={ev => ev.stopPropagation()}>
-            <h3 className="text-white font-semibold text-base mb-1">Edit cached result</h3>
-            <p className="text-white/40 text-xs mb-3 font-mono truncate" title={editEntry.cache_key}>{editEntry.cache_key}</p>
+            <h3 className="text-white font-semibold text-base mb-1">Correct this entry</h3>
+            <p className="text-white/40 text-xs mb-1 font-mono truncate" title={editEntry.cache_key}>{editEntry.cache_key}</p>
+            <p className="text-white/40 text-xs mb-3">
+              Your answer is served to every shop in place of the model&apos;s. The model&apos;s original is kept.
+              {editEntry.suite === 'ld' ? ' LD entries are JSON - keep the same shape.' : ''}
+            </p>
             <textarea
               value={editText}
               onChange={e => setEditText(e.target.value)}
               rows={18}
               className="w-full px-3 py-2 rounded-lg text-sm text-white bg-dark-lighter border border-dark-border font-mono resize-y"
+            />
+            <label className="block text-xs uppercase tracking-widest mt-3 mb-1.5 text-white/40">Review note</label>
+            <input
+              value={editNote}
+              onChange={e => setEditNote(e.target.value)}
+              placeholder="What was wrong (optional)"
+              className="w-full px-3 py-2 rounded-lg text-sm text-white bg-dark-lighter border border-dark-border"
             />
             <div className="flex justify-end gap-2 mt-4">
               <button type="button" onClick={() => setEditEntry(null)} className="px-4 py-2 rounded-lg text-sm text-white/60 hover:text-white">Cancel</button>

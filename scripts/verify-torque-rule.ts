@@ -147,7 +147,7 @@ function routeLeaks(reefer: string, truck: string): string[] {
   if (r(/stripUnsourcedTorque\(filterCrossReferences\(cached\.result_html\)\.text, givenToModel\)/g) !== 1) out.push('reefer cached')
   if (r(/analysis\s*=\s*stripUnsourcedTorque\(aiText, givenToModel\)/g) !== 1) out.push('reefer fresh')
   if (r(/analysis\s*=\s*aiText\b/g) !== 0) out.push('reefer: an unsanitized aiText assignment')
-  if (t(/stripUnsourcedTorque\(filterCrossReferences\((?:cached\.result_html|formatted\.trim\(\)|t)\)\.text, givenToModel\)/g) !== 3) out.push('truck fresh/fallback/cached')
+  if (t(/stripUnsourcedTorque\(filterCrossReferences\((?:cached\.result_html|pick\.html|formatted\.trim\(\)|t)\)\.text, givenToModel\)/g) !== 3) out.push('truck fresh/fallback/cached')
   if (t(/stripWheelTorqueRanges\(filterCrossReferences\(/g) !== 0) out.push('truck: an answer with the wheel strip only')
   if (!/const givenToModel = \[searchDirective, systemPrompt, truckUserPrompt\]/.test(truck)) out.push('truck: what the model is given')
   return out

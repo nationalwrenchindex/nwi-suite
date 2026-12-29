@@ -6,7 +6,8 @@ import { generateDiagnostic } from '@/lib/gemini/client'
 import { formatParts } from '@/lib/gemini/formatter'
 import { sendNewCacheAlert } from '@/lib/email-alerts'
 import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
-import { AI_PARTS_RULES, stripPartPrices, versionedCacheKey } from '@/lib/ai-parts-rules'
+import { AI_PARTS_RULES, stripPartPrices } from '@/lib/ai-parts-rules'
+import { lookupLibrary, countLibraryHit, libraryKeys, keySlug, textKeySegment } from '@/lib/diagnostic-library'
 
 // THE CROSS-REFERENCE RULE, applied to every answer this route returns - fresh or
 // cached, since a cached answer can predate the rule: manufacturer numbers only, no
@@ -92,26 +93,23 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Reefer parts only on this plan' }, { status: 403 })
   }
 
-  // The prompt version is in the key (Dec 29, 2026): new wording routes past old answers.
-  const cacheKey = versionedCacheKey(`parts-${manufacturer}-${model}-${alarmCode}`)
+  // Dec 30, 2026: the unit type and the display message (on a truck, the tech's symptom)
+  // are in the prompt, so they are in the key - one display's parts list is never served
+  // for another's. A long display is cut and hashed whole (textKeySegment), so two that
+  // share their first 30 characters never collide. The prompt version is added by
+  // lib/diagnostic-library, which keeps a reviewed entry reachable across a version bump.
+  const baseKey = `parts-${manufacturer}-${model}-${alarmCode}`
+    + (unitType ? `-u-${keySlug(unitType)}` : '')
+    + (displayMessage ? `-d-${textKeySegment(displayMessage, 30)}` : '')
+  const { cache_key: cacheKey } = libraryKeys(baseKey)
 
-  // 1. Cache check — parts_manager entries only, and only if not expired.
-  const { data: cached } = await supabase
-    .from('hd_cached_diagnostics')
-    .select('result_html, expires_at')
-    .eq('cache_key', cacheKey)
-    .eq('source', 'parts_manager')
-    .maybeSingle()
-  if (cached?.result_html) {
-    const notExpired = !cached.expires_at || new Date(cached.expires_at) > new Date()
-    if (notExpired) {
-      try {
-        await createServiceClient().rpc('increment_hd_cache_hit', { p_cache_key: cacheKey })
-      } catch (e) {
-        console.error('[hd/parts-manager] cache hit increment failed', e)
-      }
-      return NextResponse.json({ parts: served(cached.result_html, cacheKey), cached: true })
-    }
+  // 1. Cache check — parts_manager entries only. Expiry applies to an unreviewed entry; a
+  // reviewed one is never regenerated over the review. A corrected entry serves the
+  // human's answer; a rejected one is never served or overwritten.
+  const pick = await lookupLibrary(supabase, baseKey, { source: 'parts_manager', honorExpiry: true })
+  if (pick.row && pick.html) {
+    await countLibraryHit(pick.row, 'hd/parts-manager')
+    return NextResponse.json({ parts: served(pick.html, cacheKey), cached: true })
   }
 
   if (!process.env.GEMINI_API_KEY) {
@@ -139,9 +137,9 @@ export async function POST(req: NextRequest) {
   // 4. Cache with a 12-month expiry; notify founders on a genuinely new write.
   const expiresAt = new Date()
   expiresAt.setMonth(expiresAt.getMonth() + 12)
-  try {
+  if (!pick.blockWrite) try {
     const { error: cacheErr } = await createServiceClient().from('hd_cached_diagnostics').upsert({
-      cache_key:    cacheKey,
+      ...libraryKeys(baseKey),
       manufacturer,
       alarm_code:   alarmCode || null,
       unit_model:   model,

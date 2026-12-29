@@ -9,7 +9,8 @@ import { detectsHazard } from '@/lib/gemini/hazard'
 import { sendNewCacheAlert } from '@/lib/email-alerts'
 import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
 // Part numbers, cross-references and prices: the one shared wording (Dec 19, 2026).
-import { AI_PARTS_RULES, stripPartPrices, versionedCacheKey } from '@/lib/ai-parts-rules'
+import { AI_PARTS_RULES, stripPartPrices } from '@/lib/ai-parts-rules'
+import { lookupLibrary, countLibraryHit, libraryKeys, keySlug } from '@/lib/diagnostic-library'
 // Dec 19, 2026: torque only - the published figure or the service manual (Brock's wording).
 import { HD_TORQUE_RULE, stripWheelTorqueRanges } from '@/lib/hd/torque-rule'
 // Dec 30, 2026 (Brock): a torque figure the model was not given prints as the service
@@ -1340,10 +1341,16 @@ export async function POST(req: NextRequest) {
   const displaySlug  = displayMessage
     ? '-' + displayMessage.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30).replace(/-+$/, '')
     : ''
-  // The prompt version is in the key (Dec 29, 2026): new wording routes past old answers.
-  const cacheKey     = versionedCacheKey((unitModel
+  // The prompt version is added by lib/diagnostic-library (libraryKeys), which also keeps
+  // a reviewed entry reachable across a version bump.
+  // Dec 30, 2026: with no model, the unit type (truck or trailer unit) is in the key - it
+  // is in the prompt, and with no model nothing else in the key says which it was. A model
+  // already names its type, so a keyed model is unchanged.
+  const unitTypeKey  = !unitModel && unitType?.trim() ? `-${keySlug(unitType)}` : ''
+  const baseKey      = (unitModel
     ? `reefer-${manufacturer}-${unitModel}-${primaryAlarm}`
-    : `reefer-${manufacturer}-${primaryAlarm}`) + displaySlug)
+    : `reefer-${manufacturer}${unitTypeKey}-${primaryAlarm}`) + displaySlug
+  const { cache_key: cacheKey } = libraryKeys(baseKey)
   const cacheSource  = unitModel ? 'ai_web_search' : 'ai_web_search_nomodel'
 
   // What the model is given for this question - Brock's figures in SYSTEM_PROMPT, the
@@ -1354,21 +1361,18 @@ export async function POST(req: NextRequest) {
     alarmSources, alarmPattern,
   })]
 
+  // A corrected entry serves the human's answer; a rejected one is never served and
+  // never overwritten (blockWrite) - lib/diagnostic-library.
+  let blockWrite = false
   if (cacheable) {
-    const { data: cached } = await supabase
-      .from('hd_cached_diagnostics')
-      .select('result_html, citations')
-      .eq('cache_key', cacheKey)
-      .maybeSingle()
-    if (cached?.result_html) {
+    const pick = await lookupLibrary(supabase, baseKey)
+    blockWrite = pick.blockWrite
+    const cached = pick.row && pick.html ? { result_html: pick.html, citations: pick.row.citations } : null
+    if (pick.row && cached) {
       // Hit — return cached result with NO API call (never touches Gemini).
       // Increment the hit counter atomically (single UPDATE) via the service
       // client (no user write policy).
-      try {
-        await createServiceClient().rpc('increment_hd_cache_hit', { p_cache_key: cacheKey })
-      } catch (e) {
-        console.error('[hd/quickwrench] cache hit increment failed', e)
-      }
+      await countLibraryHit(pick.row, 'hd/quickwrench')
       const hitStatus = /could not find alarm code|could not be verified/i.test(cached.result_html)
         ? 'unverified'
         : alarmSources.length > 0 ? 'verified' : 'ai'
@@ -1556,10 +1560,10 @@ If the code is confirmed correct and you cannot find information — contact you
   // Cache genuine AI diagnostics so repeat lookups skip the web-search call.
   // Never cache the placeholder, an unverified "could not find" result, or a
   // verified-DB path (cacheable already excludes the verified path).
-  if (cacheable && aiUsable && codeStatus !== 'unverified' && analysis !== FALLBACK_ANALYSIS) {
+  if (cacheable && !blockWrite && aiUsable && codeStatus !== 'unverified' && analysis !== FALLBACK_ANALYSIS) {
     try {
       const { error: cacheErr } = await createServiceClient().from('hd_cached_diagnostics').upsert({
-        cache_key:    cacheKey,
+        ...libraryKeys(baseKey),
         manufacturer: dbManufacturer ?? manufacturer,
         alarm_code:   primaryAlarm,
         unit_model:   unitModel || null,

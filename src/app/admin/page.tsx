@@ -247,7 +247,7 @@ export default async function AdminPage() {
   // immediately. Founder gate above already protects this read.
   const { data: cachedRaw } = await createServiceClient()
     .from('hd_cached_diagnostics')
-    .select('id, cache_key, manufacturer, alarm_code, unit_model, engine_brand, engine_model, spn, fmi, result_html, source, search_count, created_at, last_accessed, needs_review, reviewed_at, reviewed_by, citations, expires_at')
+    .select('id, cache_key, manufacturer, alarm_code, unit_model, engine_brand, engine_model, spn, fmi, result_html, source, search_count, created_at, last_accessed, needs_review, reviewed_at, reviewed_by, citations, expires_at, suite, review_status, corrected_html, review_note, base_key, vehicle_year, vehicle_make, vehicle_model, vehicle_engine')
     .order('search_count', { ascending: false })
     .limit(500)
   const cachedEntries = (cachedRaw ?? []) as CachedEntry[]

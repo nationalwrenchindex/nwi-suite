@@ -2,12 +2,39 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { revalidatePath } from 'next/cache'
+import { REVIEW_STATUSES, baseKeyOf, type ReviewStatus } from '@/lib/diagnostic-library'
 
-// Founder-only admin endpoint for reviewing/correcting the HD diagnostic cache.
-// Actions: update (correct result_html), delete (drop a bad entry), promote
-// (insert a reviewed entry into the verified hd_alarm_codes table, then remove
-// the cached row). All writes use the service-role client.
+// Founder-only admin endpoint for reviewing/correcting the diagnostic library
+// (hd_cached_diagnostics, every suite). This app has no admin role: the id check below is
+// the whole gate, the same as api/admin/work-orders-flag. All writes use the service-role
+// client; there is no user write policy on the table and none is added.
+// Actions:
+//   review   set review_status (migration 204), and for 'corrected' write corrected_html;
+//            stamps reviewed_by / reviewed_at, keeps review_note. result_html - what the
+//            model said - is never overwritten, so a correction can be compared and undone.
+//   update   the older "Save correction": now a review to 'corrected' (it used to overwrite
+//            result_html, which lost the model's original).
+//   delete   drop a bad entry so the next lookup regenerates fresh.
+//   promote  insert a reviewed entry into the verified hd_alarm_codes table, then remove
+//            the cached row.
 const FOUNDER_ID = '4a8c046f-7db3-42bb-8422-fd47efb7678c'
+
+/**
+ * An LD row's answer is a JSON object the screen parses (api/quickwrench/dtc, diagnose); a
+ * correction that is not one would fail to parse and silently fall back to a fresh answer.
+ */
+function ldCorrectionError(html: string): string | null {
+  try {
+    const o = JSON.parse(html) as unknown
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return 'An LD correction must be a JSON object'
+    if (typeof (o as { name?: unknown }).name !== 'string' || !(o as { name: string }).name.trim()) {
+      return 'An LD correction needs a "name"'
+    }
+    return null
+  } catch {
+    return 'An LD correction must be valid JSON (the same shape as the original)'
+  }
+}
 
 const SEVERITIES = ['immediate', 'check', 'maintenance', 'info']
 
@@ -38,32 +65,63 @@ export async function POST(req: NextRequest) {
   const id     = asStr(body.id)
   const svc    = createServiceClient()
 
-  // ── UPDATE: write corrected result_html back, stamp last_accessed ──────────
-  if (action === 'update') {
+  // ── REVIEW (and the older UPDATE, which is a review to 'corrected') ────────
+  if (action === 'review' || action === 'update') {
     if (!id) return NextResponse.json({ error: 'id required' }, { status: 400 })
-    const result_html = typeof body.result_html === 'string' ? body.result_html : ''
-    if (!result_html.trim()) {
-      return NextResponse.json({ error: 'result_html required' }, { status: 400 })
+    const status = (action === 'update' ? 'corrected' : body.status) as ReviewStatus
+    if (!REVIEW_STATUSES.includes(status)) {
+      return NextResponse.json({ error: `status must be one of ${REVIEW_STATUSES.join(', ')}` }, { status: 400 })
     }
-    // A founder edit counts as a review: clear the needs_review flag and stamp
-    // who reviewed it and when, so hazardous entries leave the review queue.
-    const now = new Date().toISOString()
-    const { error } = await svc
+    const correctedRaw = action === 'update' ? body.result_html : body.corrected_html
+    const corrected = typeof correctedRaw === 'string' && correctedRaw.trim() ? correctedRaw : null
+    if (status === 'corrected' && !corrected) {
+      return NextResponse.json({ error: 'A correction needs the corrected answer' }, { status: 400 })
+    }
+    const note = typeof body.review_note === 'string' ? body.review_note.trim() || null : undefined
+
+    const { data: row, error: readErr } = await svc
       .from('hd_cached_diagnostics')
-      .update({
-        result_html,
-        last_accessed: now,
-        needs_review:  false,
-        reviewed_at:   now,
-        reviewed_by:   user.id,
-      })
+      .select('id, cache_key, base_key, suite')
       .eq('id', id)
+      .maybeSingle()
+    if (readErr) {
+      console.error('[admin/cached-diagnostics] review read', readErr)
+      return NextResponse.json({ error: 'Database error' }, { status: 500 })
+    }
+    if (!row) return NextResponse.json({ error: 'Entry not found' }, { status: 404 })
+    if (corrected && row.suite === 'ld') {
+      const err = ldCorrectionError(corrected)
+      if (err) return NextResponse.json({ error: err }, { status: 400 })
+    }
+
+    const now = new Date().toISOString()
+    const patch: Record<string, unknown> = {
+      review_status: status,
+      reviewed_at:   now,
+      reviewed_by:   user.id,
+      // A decision on the entry takes it out of the older hazard queue (065); putting it
+      // back to unreviewed leaves that flag as it was.
+      ...(status !== 'unreviewed' ? { needs_review: false } : {}),
+      // A row written before 204 has no base_key; fill it from its own key so a reviewed
+      // entry survives the next prompt-version bump (lib/diagnostic-library).
+      ...(row.base_key ? {} : { base_key: baseKeyOf(String(row.cache_key)) }),
+    }
+    if (corrected) patch.corrected_html = corrected
+    if (note !== undefined) patch.review_note = note
+
+    const { data: saved, error } = await svc
+      .from('hd_cached_diagnostics')
+      .update(patch)
+      .eq('id', id)
+      .select('id, review_status, corrected_html, review_note, reviewed_at, reviewed_by, base_key, needs_review')
+      .single()
     if (error) {
-      console.error('[admin/cached-diagnostics] update', error)
+      console.error('[admin/cached-diagnostics] review', error)
       return NextResponse.json({ error: 'Database error' }, { status: 500 })
     }
     revalidatePath('/admin')
-    return NextResponse.json({ ok: true })
+    // The screen shows what was saved, read back - never what it asked for.
+    return NextResponse.json({ ok: true, entry: saved })
   }
 
   // ── DELETE: drop a bad entry so the next lookup regenerates fresh ──────────
