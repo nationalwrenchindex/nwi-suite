@@ -22,6 +22,7 @@ import { typedJobLine, typedJobSnapshot, TYPED_JOB_MAX, type HdEquipment } from 
 import { parseAnalysis, safetyBlocksFor, stripLaborLines, type SafetyBlock } from '@/lib/hd/qw-analysis'
 import { FMI_CODES, FMI_MIN, FMI_MAX } from '@/lib/hd/fmi-codes'
 import ThreadReferencePanel from '@/components/hd/ThreadReferencePanel'
+import { handoffParts } from '@/lib/hd/handoff-parts'
 
 // Best-effort parse of the Parts Manager result text into structured parts for
 // delivery. Each meaningful line → { name, oem } with any part-number token pulled out.
@@ -907,10 +908,12 @@ interface RepairItem {
   is_master:              boolean
 }
 
-/** A labor line as the hand-off carries it to the quote, work order or invoice form. */
+/** A line as the hand-off carries it to the quote, work order or invoice form: labor, or
+ *  (Dec 30, 2026) a part from an answer's PARTS NEEDED (lib/hd/handoff-parts) - its
+ *  quantity, its reason in the description, cost and price zero for the tech to fill. */
 interface HandoffLine {
   id:                     string
-  type:                   'labor'
+  type:                   'labor' | 'part'
   description:            string
   book_hours:             number
   book_hours_max:         number
@@ -2311,6 +2314,23 @@ export default function HDQuickWrenchPage({ searchParams }: { searchParams?: Pro
   }
 
   /** This tab's answered typed jobs as quote lines, at the hours in their boxes. */
+  /** Every part the hand-off's answers list (the diagnosis and this tab's answered typed
+   *  jobs), one line each: quantity carried, reason kept, no price, no duplicates. */
+  function partLines(diagnosis: string | null, equipment: HdEquipment): HandoffLine[] {
+    const typedAnswers = typedJobs.filter(j => j.equipment === equipment && j.status === 'done').map(j => j.analysis)
+    return handoffParts([diagnosis, ...typedAnswers]).map(p => ({
+      id:                     crypto.randomUUID(),
+      type:                   'part' as const,
+      description:            p.description,
+      book_hours: 0, book_hours_max: 0, mobile_hours: 0, mobile_hours_max: 0,
+      requires_refrigeration: false,
+      recharge_added:         false,
+      part_number:            p.part_number,
+      quantity:               p.quantity,
+      unit_cost: 0, amount: 0, amount_max: 0,
+    }))
+  }
+
   function typedLines(equipment: HdEquipment) {
     return typedJobs
       .filter(j => j.equipment === equipment && j.status === 'done')
@@ -2346,7 +2366,7 @@ export default function HDQuickWrenchPage({ searchParams }: { searchParams?: Pro
       ...customerHandoff(qwCustomer, null, ''),
       service_type: 'Trailer Repair',
       ...diagFeeFields(dest, false),
-      lineItems: typed,
+      lineItems: [...typed, ...partLines(null, 'trailer')],
       typed_job_snapshots: typedSnapshots('trailer', trailerMake, trailerModel),
     }, dest)
   }
@@ -2412,6 +2432,7 @@ export default function HDQuickWrenchPage({ searchParams }: { searchParams?: Pro
         }]),
         ...(hasDiag ? buildRepairLines() : []),
         ...typed,
+        ...partLines(analysis, 'reefer'),
         ...(hasDiag && includeDiagFee && dest === 'work_order' ? [DIAG_FEE_LINE()] : []),
       ],
     }
@@ -2468,6 +2489,7 @@ export default function HDQuickWrenchPage({ searchParams }: { searchParams?: Pro
         }]),
         ...(hasDiag ? buildRepairLines() : []),
         ...typed,
+        ...partLines(truckAnalysis, 'truck'),
         ...(hasDiag && includeDiagFee && dest === 'work_order' ? [DIAG_FEE_LINE()] : []),
       ],
     }
