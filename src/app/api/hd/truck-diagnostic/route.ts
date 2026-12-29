@@ -13,7 +13,9 @@ import { formatDiagnostic } from '@/lib/gemini/formatter'
 import { detectsHazard } from '@/lib/gemini/hazard'
 import { sendNewCacheAlert } from '@/lib/email-alerts'
 import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
-import { stripWheelTorqueRanges } from '@/lib/hd/torque-rule'
+// Dec 30, 2026 (Brock): a torque figure the model was not given prints as the service
+// manual, LD's words (lib/hd/torque-sourced). The wheel-range strip runs inside it, unchanged.
+import { stripUnsourcedTorque } from '@/lib/hd/torque-sourced'
 import { stripPartPrices, versionedCacheKey } from '@/lib/ai-parts-rules'
 import { cleanTypedJob, type HdEquipment } from '@/lib/hd/typed-job'
 import { typedJobDirective, typedJobSearchDirective, truckRouteSystemPrompt, TYPED_JOB_FORMAT_NOTE } from '@/lib/hd/typed-job-prompts'
@@ -182,6 +184,9 @@ export async function POST(req: NextRequest) {
     // The prompt version is in the key (Dec 29, 2026): new wording routes past old answers.
     const cacheKey  = versionedCacheKey(`truck-${truckBrand}-${engineModel}-${spnKey}-${fmiKey}`)
 
+    // What the model is given: the directive, the system prompt, the user turn.
+    const givenToModel = [searchDirective, systemPrompt, truckUserPrompt]
+
     if (cacheable) {
       const { data: cached } = await supabase
         .from('hd_cached_diagnostics')
@@ -196,7 +201,7 @@ export async function POST(req: NextRequest) {
         } catch (e) {
           console.error('[hd/truck-diagnostic] cache hit increment failed', e)
         }
-        return new Response(stripPartPrices(stripWheelTorqueRanges(filterCrossReferences(cached.result_html).text)), {
+        return new Response(stripPartPrices(stripUnsourcedTorque(filterCrossReferences(cached.result_html).text, givenToModel)), {
           headers: {
             'Content-Type':      'text/plain; charset=utf-8',
             'Cache-Control':     'no-store, no-transform',
@@ -239,7 +244,7 @@ export async function POST(req: NextRequest) {
             // A typed job's parts: manufacturer cross-references only, never a reseller.
             // Every answer, a diagnosis included (Dec 19, 2026): manufacturer cross-references
             // only, no price, no wheel-fastener torque range.
-            emit(stripPartPrices(stripWheelTorqueRanges(filterCrossReferences(formatted.trim()).text)))
+            emit(stripPartPrices(stripUnsourcedTorque(filterCrossReferences(formatted.trim()).text, givenToModel)))
           }
         } catch (gemErr) {
           summarizeErr('gemini diagnostic', gemErr)
@@ -264,7 +269,7 @@ export async function POST(req: NextRequest) {
               .map(b => (b as Anthropic.TextBlock).text)
               .join('\n')
               .trim()
-            emit(stripPartPrices(stripWheelTorqueRanges(filterCrossReferences(t).text)))
+            emit(stripPartPrices(stripUnsourcedTorque(filterCrossReferences(t).text, givenToModel)))
           } catch (fallbackErr) {
             summarizeErr('haiku fallback', fallbackErr)
           }

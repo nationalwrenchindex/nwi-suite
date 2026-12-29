@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { parseLaborEstimate, estimateLabel, type LaborEstimate } from '@/lib/labor-estimate'
 import type { QWVehicle } from '@/types/quickwrench'
 import PartsOnTheWay, { type PartInput } from '@/components/parts-delivery/PartsOnTheWay'
+import { parsePartQty } from '@/lib/quickwrench-parts'
 import PartText from '@/components/parts/PartText'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -184,7 +185,10 @@ function mapCategory(geminiCategory: string): string {
 
 // Parse an AI parts_needed string into a structured part for delivery.
 // e.g. "MAF Sensor — OEM Part# 22680-7S000 (Aftermarket: Denso 1234) Est. $80-$120"
-function parsePartString(s: string): PartInput {
+// Dec 30, 2026: and the quantity it states - "6 x Seals", "Seals — ... — Qty 6" - taken
+// out of the name (lib/quickwrench-parts parsePartQty); 1 when it states none.
+function parsePartString(raw: string): PartInput {
+  const { name: s, qty } = parsePartQty(raw)
   let name = s
   const emIdx = s.indexOf('—')
   if (emIdx > 0) name = s.slice(0, emIdx)
@@ -195,6 +199,7 @@ function parsePartString(s: string): PartInput {
     name:        name.trim() || s,
     oem:         oemM ? oemM[1].trim() : '',
     aftermarket: aftM ? aftM[1].trim().replace(/\)+$/, '').trim() : undefined,
+    qty,
   }
 }
 

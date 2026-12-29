@@ -10,6 +10,7 @@ import { isReeferSurfacePath } from '@/lib/reefer-standalone'
 import { runGaugeDiagnostic, SEVERITY_CONFIG } from '@/lib/hd/gauge-diagnostic'
 import type { TrailerSystem } from '@/lib/hd/trailer/types'
 import PartsOnTheWay, { type PartInput } from '@/components/parts-delivery/PartsOnTheWay'
+import { parsePartQty } from '@/lib/quickwrench-parts'
 import PartText from '@/components/parts/PartText'
 import type { PartVendor } from '@/lib/parts/parse-part-numbers'
 import { money } from '@/lib/format'
@@ -30,10 +31,11 @@ function extractHDParts(text: string | null): PartInput[] {
     .filter(l => l.length > 3 && !/^(parts reference|note:|verify|part data|no parts)/i.test(l))
     .slice(0, 12)
     .map(l => {
-      const clean = l.replace(/^part number:?\s*/i, '')
+      const { name: l2, qty } = parsePartQty(l)
+      const clean = l2.replace(/^part number:?\s*/i, '')
       const oemM  = clean.match(/([A-Z0-9]{2,}[-–][A-Z0-9-]{2,}|\b\d{3,}[A-Z0-9-]*)/)
       const name  = clean.split(/—|–| - |:/)[0].trim() || clean.trim()
-      return { name: name.slice(0, 80), oem: oemM ? oemM[1].replace('–', '-') : '' }
+      return { name: name.slice(0, 80), oem: oemM ? oemM[1].replace('–', '-') : '', qty }
     })
 }
 

@@ -14,7 +14,8 @@ const GREEN  = '#16A34A'
 const YELLOW = '#CA8A04'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
-export interface PartInput { name: string; oem: string; aftermarket?: string }
+/** qty: how many the parts list says the job needs (lib/quickwrench-parts parsePartQty); 1 when it says none. */
+export interface PartInput { name: string; oem: string; aftermarket?: string; qty: number }
 export interface DeliveryVehicleInfo {
   year?: string; make?: string; model?: string; engine?: string; trim?: string; vin?: string
   unitManufacturer?: string; unitModel?: string
@@ -24,7 +25,7 @@ interface Store {
   distanceMiles: number; lat: number; lng: number
   note?: string
 }
-interface PartRow { name: string; oem: string; aftermarket?: string; confirmed: boolean; verified: boolean }
+interface PartRow { name: string; oem: string; aftermarket?: string; qty: number; confirmed: boolean; verified: boolean }
 
 interface QuoteResult {
   deliveryId: string; roadieFeeCents: number; platformFeeCents: number
@@ -55,7 +56,7 @@ export default function PartsOnTheWay({
 
   const [screen, setScreen]     = useState<Screen>('stores')
   const [partRows, setPartRows] = useState<PartRow[]>(
-    parts.map(p => ({ name: p.name, oem: p.oem, aftermarket: p.aftermarket, confirmed: true, verified: false })),
+    parts.map(p => ({ name: p.name, oem: p.oem, aftermarket: p.aftermarket, qty: p.qty > 0 ? p.qty : 1, confirmed: true, verified: false })),
   )
 
   const [coords,   setCoords]   = useState<{ lat: number; lng: number } | null>(null)
@@ -282,7 +283,7 @@ export default function PartsOnTheWay({
                   {partRows.map((p, i) => (
                     <div key={i} className="p-2.5 rounded-lg" style={{ background: INPUT, border: `1px solid ${BORDER}` }}>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-medium text-on-fill">{p.name}</span>
+                        <span className="text-sm font-medium text-on-fill">{p.qty > 1 ? `${p.qty} x ` : ''}{p.name}</span>
                         {p.verified ? (
                           <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded text-on-fill shrink-0" style={{ background: GREEN }}>Field Verified</span>
                         ) : (
