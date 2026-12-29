@@ -9,7 +9,7 @@ import { detectsHazard } from '@/lib/gemini/hazard'
 import { sendNewCacheAlert } from '@/lib/email-alerts'
 import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
 // Part numbers, cross-references and prices: the one shared wording (Dec 19, 2026).
-import { AI_PARTS_RULES, stripPartPrices } from '@/lib/ai-parts-rules'
+import { AI_PARTS_RULES, stripPartPrices, versionedCacheKey } from '@/lib/ai-parts-rules'
 // Dec 19, 2026: torque only - the published figure or the service manual (Brock's wording).
 import { HD_TORQUE_RULE, stripWheelTorqueRanges } from '@/lib/hd/torque-rule'
 import { cleanTypedJob } from '@/lib/hd/typed-job'
@@ -1337,9 +1337,10 @@ export async function POST(req: NextRequest) {
   const displaySlug  = displayMessage
     ? '-' + displayMessage.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30).replace(/-+$/, '')
     : ''
-  const cacheKey     = (unitModel
+  // The prompt version is in the key (Dec 29, 2026): new wording routes past old answers.
+  const cacheKey     = versionedCacheKey((unitModel
     ? `reefer-${manufacturer}-${unitModel}-${primaryAlarm}`
-    : `reefer-${manufacturer}-${primaryAlarm}`) + displaySlug
+    : `reefer-${manufacturer}-${primaryAlarm}`) + displaySlug)
   const cacheSource  = unitModel ? 'ai_web_search' : 'ai_web_search_nomodel'
 
   if (cacheable) {

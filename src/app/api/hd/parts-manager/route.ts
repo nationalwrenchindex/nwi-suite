@@ -6,7 +6,7 @@ import { generateDiagnostic } from '@/lib/gemini/client'
 import { formatParts } from '@/lib/gemini/formatter'
 import { sendNewCacheAlert } from '@/lib/email-alerts'
 import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
-import { AI_PARTS_RULES, stripPartPrices } from '@/lib/ai-parts-rules'
+import { AI_PARTS_RULES, stripPartPrices, versionedCacheKey } from '@/lib/ai-parts-rules'
 
 // THE CROSS-REFERENCE RULE, applied to every answer this route returns - fresh or
 // cached, since a cached answer can predate the rule: manufacturer numbers only, no
@@ -24,12 +24,13 @@ export const dynamic = 'force-dynamic'
 
 const PARTS_SYSTEM_PROMPT = `You are a transport refrigeration parts specialist with expert knowledge of Thermo King and Carrier Transicold parts catalogs, supersession chains, and cross-reference numbers.
 
-When given a unit model and fault code, provide a complete parts list for that repair. Always include:
+When given a unit model and fault code, provide a complete parts list for that repair - the parts being replaced AND every single-use gasket, seal, O-ring and fastener the repair disturbs AND the parts for putting back whatever comes off to reach them (see THE WHOLE JOB below). Always include:
 1. Primary OEM part number (current, not superseded)
 2. Supersession chain if the part has been updated (old to new)
 3. Manufacturer cross-reference numbers if available - see CROSS-REFERENCES below
 4. Thread size, pressure rating, or electrical specs where relevant
-5. Quantity typically needed for the repair
+5. Quantity needed for the repair, as the procedure uses it
+6. Why the part is on the list, when it is not the failed component itself
 
 FORMAT AS A CLEAN PARTS LIST:
 PARTS FOR [MANUFACTURER] [MODEL] — [CODE/FAULT]:
@@ -39,6 +40,7 @@ OEM Part Number: XXXXX (supersedes XXXXX)
 Cross-reference: [manufacturer] XXXXX
 Spec: [thread/pressure/voltage spec]
 Qty: [number]
+Why: [only for a part that is not the failed component]
 
 If part numbers are uncertain or vary by build year, state that clearly and tell the tech what to provide to their dealer for exact identification (serial number, compressor model, refrigerant type). Never guess part numbers. If uncertain, say so and provide the best available cross-reference information.
 
@@ -47,9 +49,9 @@ CRITICAL RULES:
 
 2. If you cannot find the specific OEM part number for a component, say exactly: 'Part number not available in public sources — provide unit serial number to TK/Carrier dealer for exact identification.' Do not substitute unrelated parts to fill space.
 
-3. Focus on the most likely failed components for this specific fault code. For an electric motor fault, return motor assembly, contactor, and overload relay — not sensors or controllers.
+3. Start from the most likely failed components for this specific fault code - for an electric motor fault, motor assembly, contactor and overload relay, not sensors or controllers - then add what replacing them consumes and disturbs: their gaskets, seals, O-rings and fasteners. Those belong to the repair; they are not unrelated parts.
 
-4. A parts list with 2 accurate parts is better than a parts list with 8 parts where 6 are wrong or unrelated.
+4. A wrong or unrelated part is never filler. A part the repair needs is never left off because its number is unknown - name it and say to verify the number with the unit serial number at the dealer.
 
 ${AI_PARTS_RULES}`
 
@@ -90,7 +92,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Reefer parts only on this plan' }, { status: 403 })
   }
 
-  const cacheKey = `parts-${manufacturer}-${model}-${alarmCode}`
+  // The prompt version is in the key (Dec 29, 2026): new wording routes past old answers.
+  const cacheKey = versionedCacheKey(`parts-${manufacturer}-${model}-${alarmCode}`)
 
   // 1. Cache check — parts_manager entries only, and only if not expired.
   const { data: cached } = await supabase

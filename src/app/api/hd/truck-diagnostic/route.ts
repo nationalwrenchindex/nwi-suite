@@ -14,7 +14,7 @@ import { detectsHazard } from '@/lib/gemini/hazard'
 import { sendNewCacheAlert } from '@/lib/email-alerts'
 import { filterCrossReferences } from '@/lib/parts/cross-reference-filter'
 import { stripWheelTorqueRanges } from '@/lib/hd/torque-rule'
-import { stripPartPrices } from '@/lib/ai-parts-rules'
+import { stripPartPrices, versionedCacheKey } from '@/lib/ai-parts-rules'
 import { cleanTypedJob, type HdEquipment } from '@/lib/hd/typed-job'
 import { typedJobDirective, typedJobSearchDirective, truckRouteSystemPrompt, TYPED_JOB_FORMAT_NOTE } from '@/lib/hd/typed-job-prompts'
 
@@ -179,7 +179,8 @@ export async function POST(req: NextRequest) {
     const fmiKey = fmi?.trim() ?? ''
     const vehicleSpecific = !!(vehicleYear?.trim() || vehicleMake?.trim() || vehicleModel?.trim() || vehicleEngine?.trim())
     const cacheable = !typedJob && (spnKey.length > 0 || fmiKey.length > 0) && !(truckSymptom?.trim()) && !vehicleSpecific
-    const cacheKey  = `truck-${truckBrand}-${engineModel}-${spnKey}-${fmiKey}`
+    // The prompt version is in the key (Dec 29, 2026): new wording routes past old answers.
+    const cacheKey  = versionedCacheKey(`truck-${truckBrand}-${engineModel}-${spnKey}-${fmiKey}`)
 
     if (cacheable) {
       const { data: cached } = await supabase
