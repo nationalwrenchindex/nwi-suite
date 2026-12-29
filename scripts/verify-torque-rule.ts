@@ -114,6 +114,8 @@ check('Telluride run 2: the 4 ft-lbs and its conversion go together', t2 === `15
 for (const [line, want] of [
   ["17. Tighten valve cover bolts in a crisscross sequence starting from the center outward to the manufacturer's published torque spec of 4 ft-lbs (5.4 N·m).",
    `17. Tighten valve cover bolts in a crisscross sequence starting from the center outward ${LD_FREE_TEXT}.`],
+  ['14. Tighten valve cover bolts in a crisscross sequence to published torque figure of 4 ft-lbs (5.4 N·m).',
+   `14. Tighten valve cover bolts in a crisscross sequence ${LD_FREE_TEXT}.`],
   ['15. Torque valve cover perimeter bolts in a crisscross pattern to Kia published torque specification of 7.2 to 8.7 lb-ft.',
    `15. Torque valve cover perimeter bolts in a crisscross pattern ${LD_FREE_TEXT}.`],
 ]) check(`a "published spec of N" lead-in is replaced with the figure: "${line.slice(0, 50)}..."`, stripUnsourcedTorque(line, given) === want, stripUnsourcedTorque(line, given))
