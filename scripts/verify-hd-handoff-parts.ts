@@ -272,8 +272,13 @@ const answerWith = (parts: string[]) => `ALARM MEANING:\nx\n\nPARTS NEEDED:\n${p
       await fetch(`${SUPA}/rest/v1/hd_work_order_line_items?work_order_id=eq.${id}`, { method: 'DELETE', headers: SVC_H })
       await fetch(`${SUPA}/rest/v1/hd_work_orders?id=eq.${id}`, { method: 'DELETE', headers: SVC_H })
     }
-    const left = await rest<{ id: string }>(`hd_work_orders?select=id&user_id=eq.${OWNER}&customer_name=eq.${encodeURIComponent(`${MARK} hd handoff parts`)}`)
-    check(`cleanup: the SMOKE work order and its lines are gone (${woIds.length} made)`, left.length === 0, String(left.length))
+    // Booking with a typed customer name adds that customer to HD Intel Hub as a fleet
+    // account (the auto-add) - so that row is this run's too.
+    const NAME = encodeURIComponent(`${MARK} hd handoff parts`)
+    await fetch(`${SUPA}/rest/v1/hd_fleet_accounts?user_id=eq.${OWNER}&fleet_name=eq.${NAME}`, { method: 'DELETE', headers: SVC_H })
+    const left = await rest<{ id: string }>(`hd_work_orders?select=id&user_id=eq.${OWNER}&customer_name=eq.${NAME}`)
+    const leftFleet = await rest<{ id: string }>(`hd_fleet_accounts?select=id&user_id=eq.${OWNER}&fleet_name=eq.${NAME}`)
+    check(`cleanup: the SMOKE work order, its lines and the fleet account it auto-added are gone (${woIds.length} made)`, left.length === 0 && leftFleet.length === 0, `${left.length} ${leftFleet.length}`)
   }
 
   console.log(`\n${passed} passed, ${failed} failed`)
